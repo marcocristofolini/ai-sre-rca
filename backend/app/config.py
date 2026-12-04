@@ -34,11 +34,15 @@ class Settings(BaseSettings):
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
+    oidc_discovery_cache_seconds: int = Field(default=3600, ge=60, le=86400)
     oidc_algorithms: str = "RS256,ES256"
     oidc_roles_claim: str = "roles"
     oidc_tenant_claim: str = "tenant"
     oidc_clusters_claim: str = "clusters"
+    tenant_membership_strict: bool = False
     default_tenant_id: str = "default"
+    public_ui_url: str | None = None
+    agent_gateway_public_url: str | None = None
     viewer_role: str = "viewer"
     investigator_role: str = "investigator"
     admin_role: str = "admin"

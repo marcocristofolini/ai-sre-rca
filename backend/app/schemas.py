@@ -504,3 +504,137 @@ class InvestigationFeedback(BaseModel):
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
+
+class TenantInfo(BaseModel):
+    id: str
+    slug: str
+    name: str
+    plan_tier: str = "free"
+    status: Literal["active", "suspended"] = "active"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class TenantUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class TenantMemberUpsert(BaseModel):
+    subject: str = Field(min_length=1, max_length=255)
+    email: str | None = Field(default=None, max_length=320)
+    roles: list[str] = Field(min_length=1)
+    allowed_clusters: list[str] = Field(default_factory=lambda: ["*"])
+
+
+class TenantMember(BaseModel):
+    id: str = Field(default_factory=lambda: f"mem-{uuid4().hex[:12]}")
+    tenant_id: str
+    subject: str
+    email: str | None = None
+    roles: list[str]
+    allowed_clusters: list[str]
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+ClusterMode = Literal["agent", "direct"]
+ClusterTokenRole = Literal["investigator", "remediator"]
+
+
+class ClusterCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255, pattern=r"^[a-zA-Z0-9._-]+$")
+    mode: ClusterMode = "agent"
+    telemetry_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ClusterPublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    mode: ClusterMode
+    telemetry_config: dict[str, Any] = Field(default_factory=dict)
+    agent_status: Literal["pending", "connected", "disconnected"] = "pending"
+    agent_version: str | None = None
+    last_seen_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ClusterTokenCreate(BaseModel):
+    role: ClusterTokenRole = "investigator"
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ClusterTokenPublic(BaseModel):
+    id: str
+    cluster_id: str
+    tenant_id: str
+    role: ClusterTokenRole
+    token_prefix: str
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_used_at: datetime | None = None
+    created_by: str
+    created_at: datetime
+
+
+class ClusterTokenCreated(ClusterTokenPublic):
+    token: str
+    helm_install_command: str
+
+
+class ClusterEnrolled(BaseModel):
+    cluster: ClusterPublic
+    enrollment_token: ClusterTokenCreated
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    roles: list[str] = Field(default_factory=lambda: ["viewer"])
+    allowed_clusters: list[str] = Field(default_factory=lambda: ["*"])
+    expires_in_days: int | None = Field(default=90, ge=1, le=3650)
+
+
+class ApiKeyPublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    key_prefix: str
+    roles: list[str]
+    allowed_clusters: list[str]
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_used_at: datetime | None = None
+    created_by: str
+    created_at: datetime
+
+
+class ApiKeyCreated(ApiKeyPublic):
+    api_key: str
+
+
+NotificationChannel = Literal["slack", "pagerduty", "webhook"]
+
+
+class NotificationRouteCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    channel: NotificationChannel
+    cluster_pattern: str = Field(default="*", min_length=1, max_length=255)
+    min_severity: Literal["info", "warning", "error", "critical"] = "warning"
+    target: str = Field(min_length=4, max_length=2048)
+    enabled: bool = True
+
+
+class NotificationRoutePublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    channel: NotificationChannel
+    cluster_pattern: str
+    min_severity: str
+    target_fingerprint: str
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+

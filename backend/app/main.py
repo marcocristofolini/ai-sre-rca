@@ -11,6 +11,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse
 
 from app.api.alerts import router as alerts_router
 from app.api.awareness import router as awareness_router
+from app.api.control_plane import router as control_plane_router
 from app.api.copilot_investigations import router as copilot_investigations_router
 from app.api.feedback import router as feedback_router
 from app.api.incidents import router as incidents_router
@@ -238,6 +239,7 @@ async def prometheus_metrics(
 
 app.include_router(incidents_router)
 app.include_router(feedback_router)
+app.include_router(control_plane_router)
 app.include_router(copilot_investigations_router)
 app.include_router(awareness_router)
 app.include_router(planner_router)

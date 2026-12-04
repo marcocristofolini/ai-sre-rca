@@ -36,6 +36,7 @@ from app.awareness.models import (
     AwarenessRelationship,
     canonicalize_investigation,
 )
+from app.db.control_plane_repo import MemoryControlPlaneMixin, SQLControlPlaneMixin
 from app.db.models import (
     AlertOccurrenceRecord,
     AuditEventRecord,
@@ -276,7 +277,7 @@ def incident_fingerprint(incident: IncidentInput, root_cause: str | None = None)
     ]))
 
 
-class MemoryRepository:
+class MemoryRepository(MemoryControlPlaneMixin):
     def __init__(self):
         self._items: dict[str, InvestigationResult] = {}
         self._remediation: dict[str, RemediationPlan] = {}
@@ -293,6 +294,7 @@ class MemoryRepository:
         self._usage_events: list[UsageEvent] = []
         self._webhook_endpoints: dict[str, dict] = {}
         self._feedback: dict[tuple[str, str, str], InvestigationFeedback] = {}
+        self._init_control_plane_state()
 
     async def initialize(self) -> None:
         return None
@@ -1306,7 +1308,7 @@ class MemoryRepository:
         return None
 
 
-class SQLRepository:
+class SQLRepository(SQLControlPlaneMixin):
     def __init__(self, database_url: str):
         self.engine: AsyncEngine = create_async_engine(database_url, pool_pre_ping=True)
         self.sessions = async_sessionmaker(self.engine, expire_on_commit=False)
