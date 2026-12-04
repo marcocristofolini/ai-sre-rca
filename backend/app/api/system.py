@@ -3,10 +3,12 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.auth import Principal, authorize_cluster, require_role
+from app.doctor import run_doctor
 from app.operations import get_effective_quota, month_start_utc
 from app.schemas import (
     AuditEvent,
     CapabilityReport,
+    DoctorReport,
     SourceCapability,
     TenantQuota,
     TenantUsageSummary,
@@ -30,6 +32,28 @@ async def me(
         "agentic_execution_enabled": request.app.state.settings.agentic_planner_enabled and request.app.state.settings.agentic_execution_enabled,
         "demo_mode": request.app.state.settings.demo_mode,
     }
+
+
+@router.get("/doctor", response_model=DoctorReport)
+async def doctor_preflight(
+    cluster: str,
+    request: Request,
+    principal: Principal = Depends(require_role("investigator")),
+):
+    authorize_cluster(principal, cluster)
+    tenant_id = (
+        request.app.state.settings.default_tenant_id
+        if principal.tenant_id == "*"
+        else principal.tenant_id
+    )
+    return await run_doctor(
+        cluster,
+        tenant_id=tenant_id,
+        settings=request.app.state.settings,
+        repo=request.app.state.repo,
+        tools=request.app.state.tools,
+        agent_hub=getattr(request.app.state, "agent_hub", None),
+    )
 
 
 @router.get("/usage", response_model=TenantUsageSummary)

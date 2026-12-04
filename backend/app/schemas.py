@@ -262,6 +262,14 @@ class AgenticDiagnosis(BaseModel):
     explanation_graph: dict[str, Any]
 
 
+class TelemetryCoverage(BaseModel):
+    mode: Literal["complete", "degraded"]
+    available_sources: list[str] = Field(default_factory=list)
+    missing_sources: list[str] = Field(default_factory=list)
+    unassessed_hypotheses: list[str] = Field(default_factory=list)
+    onboarding_hints: list[str] = Field(default_factory=list)
+
+
 class InvestigationResult(BaseModel):
     incident_id: str
     agentic: AgenticDiagnosis | None = None
@@ -281,6 +289,7 @@ class InvestigationResult(BaseModel):
     trace_analyses: list[TraceAnalysis] = Field(default_factory=list)
     stateful_dependencies: list[StatefulDependencyAnalysis] = Field(default_factory=list)
     query_budget: dict[str, Any] = Field(default_factory=dict)
+    telemetry_coverage: TelemetryCoverage | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
@@ -636,5 +645,26 @@ class NotificationRoutePublic(BaseModel):
     enabled: bool
     created_at: datetime
     updated_at: datetime
+
+
+class DoctorCheck(BaseModel):
+    name: str
+    category: Literal["persistence", "agent", "telemetry", "awareness"]
+    status: Literal["pass", "warn", "fail"]
+    detail: str
+    hint: str = ""
+    latency_ms: float | None = None
+
+
+class DoctorReport(BaseModel):
+    cluster: str
+    tenant_id: str
+    overall_status: Literal["healthy", "degraded", "unhealthy"]
+    persistence: str
+    cluster_mode: Literal["agent", "direct", "demo"]
+    agent_connected: bool
+    checks: list[DoctorCheck]
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
 
 

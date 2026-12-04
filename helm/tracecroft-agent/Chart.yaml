@@ -1,0 +1,6 @@
+apiVersion: v2
+name: tracecroft-agent
+description: Lightweight outbound-only read-only cluster agent for Tracecroft AI hybrid deployments
+type: application
+version: 0.8.0-rc.3
+appVersion: "0.8.0-rc.3"

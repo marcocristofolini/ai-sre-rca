@@ -138,7 +138,10 @@ async def execute_investigation_plan(
                 # Progress delivery must never change evidence collection or RCA.
                 pass
 
+    tenant_token = None
     try:
+        if hasattr(tools, "set_tenant"):
+            tenant_token = tools.set_tenant(plan.tenant_id)
         if hasattr(tools, "set_cluster"):
             cluster_token = tools.set_cluster(plan.cluster)
 
@@ -207,6 +210,11 @@ async def execute_investigation_plan(
             and hasattr(tools, "reset_cluster")
         ):
             tools.reset_cluster(cluster_token)
+        if (
+            tenant_token is not None
+            and hasattr(tools, "reset_tenant")
+        ):
+            tools.reset_tenant(tenant_token)
 
     ordered_results = [
         results_by_id[task.id]
