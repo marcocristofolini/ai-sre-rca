@@ -425,3 +425,82 @@ class IncidentExport(BaseModel):
     evidence_integrity_ok: bool
     evidence_hashes: dict[str, str]
     investigation: InvestigationResult
+
+
+class TenantQuota(BaseModel):
+    tenant_id: str
+    plan_tier: str = "free"
+    max_clusters: int = Field(default=3, ge=1, le=10000)
+    max_investigations_per_month: int = Field(default=500, ge=1, le=10000000)
+    retention_days: int = Field(default=30, ge=1, le=3650)
+    audit_retention_days: int = Field(default=90, ge=1, le=3650)
+    llm_enabled_allowed: bool = True
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class UsageEvent(BaseModel):
+    id: str = Field(default_factory=lambda: f"usg-{uuid4().hex[:14]}")
+    tenant_id: str
+    metric: Literal[
+        "investigation.completed",
+        "webhook.accepted",
+        "cluster.active",
+        "llm.request",
+    ]
+    quantity: int = Field(default=1, ge=1)
+    cluster: str | None = None
+    detail: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class TenantUsageSummary(BaseModel):
+    tenant_id: str
+    period_start: datetime
+    quota: TenantQuota
+    investigations_this_month: int
+    webhooks_this_month: int
+    llm_requests_this_month: int
+    quota_enforcement_enabled: bool
+
+
+WebhookSourceType = Literal["alertmanager", "pagerduty", "datadog", "grafana", "generic"]
+
+
+class WebhookEndpointCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    source_type: WebhookSourceType = "generic"
+    default_cluster: str = Field(default="unknown", min_length=1, max_length=255)
+    enabled: bool = True
+
+
+class WebhookEndpointPublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    source_type: WebhookSourceType
+    default_cluster: str
+    secret_fingerprint: str
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class WebhookEndpointCreated(WebhookEndpointPublic):
+    signing_secret: str
+
+
+class InvestigationFeedbackCreate(BaseModel):
+    verdict: Literal["accurate", "partially_accurate", "inaccurate"]
+    note: str = Field(default="", max_length=2000)
+
+
+class InvestigationFeedback(BaseModel):
+    id: str = Field(default_factory=lambda: f"fb-{uuid4().hex[:12]}")
+    incident_id: str
+    tenant_id: str
+    actor: str
+    verdict: Literal["accurate", "partially_accurate", "inaccurate"]
+    note: str = ""
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+

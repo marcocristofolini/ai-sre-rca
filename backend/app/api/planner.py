@@ -21,7 +21,7 @@ from app.agentic.models import (
 from app.agentic.planner import build_investigation_plan
 from app.agentic.persistence import materialize_agentic_diagnosis
 from app.auth import Principal, authorize_cluster, require_role
-from app.operations import append_audit, persist_investigation
+from app.operations import append_audit, enforce_investigation_quota, persist_investigation
 from app.schemas import IncidentInput
 from app.core.copilot_scope import validate_queued_scope
 
@@ -78,9 +78,46 @@ async def _run_orchestration_job(app, job_id: str) -> None:
 
 async def _execute_orchestration_job(app, stored: dict, owner: str) -> None:
     job = _job_response(stored)
+    metrics = getattr(app.state, "metrics", None)
     try:
-        incident = IncidentInput.model_validate(stored["payload"]["incident"])
+        payload = stored["payload"]
+        incident = IncidentInput.model_validate(payload["incident"])
         settings = app.state.settings
+        execution_mode = payload.get("execution_mode", "agentic")
+        notify = bool(payload.get("notify", False))
+        actor = stored["actor"]
+
+        if execution_mode == "classic":
+            diagnosis = await app.state.engine.investigate(incident)
+            await persist_investigation(app, diagnosis, actor=actor, notify=notify)
+            await app.state.repo.update_orchestration_job(job.id, {
+                "status": "completed",
+                "result": {
+                    "incident_id": diagnosis.incident_id,
+                    "investigation_url": f"/incidents/{diagnosis.incident_id}",
+                    "status": diagnosis.status,
+                    "root_cause": diagnosis.root_cause.title,
+                },
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+                "lease_owner": None, "lease_expires_at": None,
+            }, owner=owner)
+            await append_audit(
+                app, tenant_id=job.tenant_id, actor=actor,
+                action="planner.orchestration_completed", incident_id=diagnosis.incident_id,
+                detail={"job_id": job.id, "status": "completed", "execution_mode": "classic"},
+            )
+            await _emit_progress(app, job, "completed", {
+                "status": "completed", "incident_id": diagnosis.incident_id,
+                "evidence_count": len(diagnosis.evidence),
+            })
+            if metrics is not None:
+                metrics.inc(
+                    "tracecroft_orchestration_jobs_total",
+                    labels={"status": "completed", "mode": "classic"},
+                    help_text="Total orchestration jobs finished",
+                )
+            return
+
         await validate_queued_scope(app.state.repo, settings, incident)
         plan = await build_investigation_plan(
             app.state.repo, incident=incident, settings=settings,
@@ -112,8 +149,7 @@ async def _execute_orchestration_job(app, stored: dict, owner: str) -> None:
             "root_cause_selected": evaluation.root_cause.hypothesis_id if evaluation.root_cause else None,
         })
         diagnosis = materialize_agentic_diagnosis(execution, evaluation)
-        actor = stored["actor"]
-        await persist_investigation(app, diagnosis, actor=actor, notify=False)
+        await persist_investigation(app, diagnosis, actor=actor, notify=notify)
         result = AgenticInvestigationResult(
             incident_id=diagnosis.incident_id,
             investigation_url=f"/incidents/{diagnosis.incident_id}",
@@ -135,6 +171,12 @@ async def _execute_orchestration_job(app, stored: dict, owner: str) -> None:
             "evidence_count": len(execution.shared_evidence.evidence),
             "integrity_ok": execution.shared_evidence.evidence_integrity_ok,
         })
+        if metrics is not None:
+            metrics.inc(
+                "tracecroft_orchestration_jobs_total",
+                labels={"status": "completed", "mode": "agentic"},
+                help_text="Total orchestration jobs finished",
+            )
     except Exception as exc:
         logger.exception("orchestration job %s failed", job.id)
         error_type = type(exc).__name__
@@ -145,6 +187,12 @@ async def _execute_orchestration_job(app, stored: dict, owner: str) -> None:
             "lease_owner": None, "lease_expires_at": None,
         }, owner=owner)
         await _emit_progress(app, job, "failed", {"error": error, "error_type": error_type})
+        if metrics is not None:
+            metrics.inc(
+                "tracecroft_orchestration_jobs_total",
+                labels={"status": "failed", "mode": stored["payload"].get("execution_mode", "agentic")},
+                help_text="Total orchestration jobs finished",
+            )
         try:
             await append_audit(
                 app, tenant_id=job.tenant_id, actor=stored["actor"],
@@ -153,6 +201,81 @@ async def _execute_orchestration_job(app, stored: dict, owner: str) -> None:
             )
         except Exception:
             pass
+
+
+async def enqueue_investigation_job(
+    app,
+    scoped: IncidentInput,
+    *,
+    actor: str,
+    idempotency_key: str | None = None,
+    execution_mode: str = "agentic",
+    notify: bool = False,
+) -> tuple[OrchestrationJob, bool]:
+    settings = app.state.settings
+    tenant_id = scoped.tenant_id
+    request_fingerprint = hashlib.sha256(
+        json.dumps(
+            scoped.model_dump(
+                mode="json",
+                exclude=({"ends_at"} if scoped.ends_at is None else set())
+                | ({"workload"} if scoped.workload is None else set()),
+            ),
+            sort_keys=True,
+        ).encode()
+    ).hexdigest()
+    request_id = f"request-{uuid4().hex[:12]}"
+    submitted = datetime.now(timezone.utc)
+    job = OrchestrationJob(
+        tenant_id=tenant_id,
+        incident_id=request_id,
+        cluster=scoped.cluster,
+        idempotency_key=idempotency_key,
+        request_fingerprint=request_fingerprint,
+    )
+    stored = job.model_dump(mode="json") | {
+        "actor": actor,
+        "payload": {
+            "incident": scoped.model_dump(mode="json"),
+            "execution_mode": execution_mode,
+            "notify": notify,
+        },
+        "submitted_at": submitted.isoformat(),
+        "started_at": None,
+        "finished_at": None,
+        "lease_owner": None,
+        "lease_expires_at": None,
+    }
+    try:
+        stored, created = await app.state.repo.create_orchestration_job(
+            stored, settings.orchestration_max_queued_jobs,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail="idempotency key already used for a different request") from exc
+    except OverflowError as exc:
+        raise HTTPException(status_code=429, detail="orchestration queue is full") from exc
+    if created:
+        try:
+            await append_audit(
+                app,
+                tenant_id=tenant_id,
+                actor=actor,
+                action="planner.orchestration_queued",
+                incident_id=request_id,
+                detail={"job_id": job.id, "cluster": scoped.cluster, "execution_mode": execution_mode},
+            )
+        except Exception:
+            await app.state.repo.update_orchestration_job(job.id, {
+                "status": "failed",
+                "error": "Job could not be queued because audit persistence failed.",
+                "error_type": "AuditPersistenceError",
+                "finished_at": datetime.now(timezone.utc).isoformat(),
+            })
+            raise
+        await _emit_progress(app, _job_response(stored), "queued", {"status": "queued"})
+    return _job_response(stored), created
+
+
 async def orchestration_worker(app) -> None:
     next_cleanup = 0.0
     while True:
@@ -193,45 +316,19 @@ async def submit_orchestration_job(
     if tenant_id == "*":
         raise HTTPException(status_code=422, detail="a concrete tenant_id is required")
     scoped = incident.model_copy(update={"tenant_id": tenant_id})
-    request_fingerprint = hashlib.sha256(
-        json.dumps(scoped.model_dump(mode="json", exclude=({"ends_at"} if scoped.ends_at is None else set()) | ({"workload"} if scoped.workload is None else set())), sort_keys=True).encode()
-    ).hexdigest()
     authorize_cluster(principal, scoped.cluster)
+    await enforce_investigation_quota(request.app, tenant_id)
     if scoped.workload is not None:
         await validate_queued_scope(request.app.state.repo, settings, scoped)
-    request_id = f"request-{uuid4().hex[:12]}"
-    submitted = datetime.now(timezone.utc)
-    job = OrchestrationJob(
-        tenant_id=tenant_id, incident_id=request_id, cluster=scoped.cluster,
-        idempotency_key=idempotency_key, request_fingerprint=request_fingerprint,
+    job, _ = await enqueue_investigation_job(
+        request.app,
+        scoped,
+        actor=principal.subject,
+        idempotency_key=idempotency_key,
+        execution_mode="agentic",
+        notify=False,
     )
-    stored = job.model_dump(mode="json") | {
-        "actor": principal.subject,
-        "payload": {"incident": scoped.model_dump(mode="json")},
-        "submitted_at": submitted.isoformat(), "started_at": None,
-        "finished_at": None, "lease_owner": None, "lease_expires_at": None,
-    }
-    try:
-        stored, created = await request.app.state.repo.create_orchestration_job(
-            stored, settings.orchestration_max_queued_jobs,
-        )
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail="idempotency key already used for a different request") from exc
-    except OverflowError as exc:
-        raise HTTPException(status_code=429, detail="orchestration queue is full") from exc
-    if created:
-        try:
-            await append_audit(request.app, tenant_id=tenant_id, actor=principal.subject,
-                action="planner.orchestration_queued", incident_id=request_id,
-                detail={"job_id": job.id, "cluster": scoped.cluster})
-        except Exception:
-            await request.app.state.repo.update_orchestration_job(job.id, {
-                "status": "failed", "error": "Job could not be queued because audit persistence failed.",
-                "error_type": "AuditPersistenceError", "finished_at": datetime.now(timezone.utc).isoformat(),
-            })
-            raise
-        await _emit_progress(request.app, _job_response(stored), "queued", {"status": "queued"})
-    return _job_response(stored)
+    return job
 
 
 @router.get(

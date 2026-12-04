@@ -12,7 +12,22 @@ class Settings(BaseSettings):
     app_name: str = "AI SRE RCA"
     demo_mode: bool = True
     log_level: str = "INFO"
+    log_json: bool = False
     database_url: str | None = None
+    auto_migrate_on_startup: bool = False
+    control_plane_encryption_key: str | None = None
+
+    # Observability & traffic protection
+    metrics_enabled: bool = True
+    metrics_auth_token: str | None = None
+    rate_limit_enabled: bool = False
+    rate_limit_requests_per_minute: int = Field(default=120, ge=1, le=100000)
+    rate_limit_webhook_requests_per_minute: int = Field(default=300, ge=1, le=100000)
+
+    # Metering & plan quotas (Open-Core control plane foundation)
+    quota_enforcement_enabled: bool = False
+    default_max_clusters: int = Field(default=3, ge=1, le=10000)
+    default_max_investigations_per_month: int = Field(default=500, ge=1, le=10000000)
 
     # Operational productization
     auth_enabled: bool = False
@@ -30,6 +45,8 @@ class Settings(BaseSettings):
     remediator_role: str = "remediator"
     alertmanager_webhook_token: str | None = None
     alertmanager_tenant_id: str = "default"
+    webhook_async_enabled: bool = False
+    webhook_replay_window_seconds: int = Field(default=300, ge=30, le=3600)
     # Records and groups incoming alerts for the noise report; never changes what is investigated.
     alert_grouping_enabled: bool = False
     alert_group_window_seconds: int = Field(default=900, ge=60, le=86400)
@@ -43,6 +60,7 @@ class Settings(BaseSettings):
 
     incident_retention_days: int = 30
     audit_retention_days: int = 90
+    incident_retention_tenant_id: str | None = None
 
     query_budget_enabled: bool = True
     query_budget_max_calls: int = 80

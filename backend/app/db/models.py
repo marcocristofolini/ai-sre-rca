@@ -235,3 +235,100 @@ class AwarenessObservationRecord(Base):
     target_id: Mapped[str] = mapped_column(String(64), index=True)
     observed_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
     payload: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class TenantRecord(Base):
+    __tablename__ = "tenants"
+
+    id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    slug: Mapped[str] = mapped_column(String(128), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(255))
+    plan_tier: Mapped[str] = mapped_column(String(64), default="free")
+    status: Mapped[str] = mapped_column(String(32), default="active", index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TenantMembershipRecord(Base):
+    __tablename__ = "tenant_memberships"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "subject", name="uq_tenant_membership_subject"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(
+        String(255), ForeignKey("tenants.id", ondelete="CASCADE"), index=True
+    )
+    subject: Mapped[str] = mapped_column(String(255), index=True)
+    email: Mapped[str | None] = mapped_column(String(320), nullable=True)
+    roles: Mapped[list] = mapped_column(JSON, default=list)
+    allowed_clusters: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class TenantQuotaRecord(Base):
+    __tablename__ = "tenant_quotas"
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    plan_tier: Mapped[str] = mapped_column(String(64), default="free")
+    max_clusters: Mapped[int] = mapped_column(Integer, default=3)
+    max_investigations_per_month: Mapped[int] = mapped_column(Integer, default=500)
+    retention_days: Mapped[int] = mapped_column(Integer, default=30)
+    audit_retention_days: Mapped[int] = mapped_column(Integer, default=90)
+    llm_enabled_allowed: Mapped[int] = mapped_column(Integer, default=1)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class UsageEventRecord(Base):
+    __tablename__ = "usage_events"
+    __table_args__ = (
+        Index("idx_usage_events_tenant_metric_time", "tenant_id", "metric", "occurred_at"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(255), index=True)
+    metric: Mapped[str] = mapped_column(String(64), index=True)
+    quantity: Mapped[int] = mapped_column(Integer, default=1)
+    cluster: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    occurred_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+
+class WebhookEndpointRecord(Base):
+    __tablename__ = "webhook_endpoints"
+    __table_args__ = (
+        Index("idx_webhook_endpoints_tenant", "tenant_id", "enabled"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    tenant_id: Mapped[str] = mapped_column(String(255), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    source_type: Mapped[str] = mapped_column(String(32))
+    default_cluster: Mapped[str] = mapped_column(String(255), default="unknown")
+    secret_fingerprint: Mapped[str] = mapped_column(String(32))
+    signing_secret_stored: Mapped[str] = mapped_column(Text)
+    enabled: Mapped[int] = mapped_column(Integer, default=1)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class InvestigationFeedbackRecord(Base):
+    __tablename__ = "investigation_feedback"
+    __table_args__ = (
+        UniqueConstraint(
+            "incident_id", "tenant_id", "actor",
+            name="uq_investigation_feedback_actor",
+        ),
+        Index("idx_investigation_feedback_incident", "incident_id", "tenant_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    incident_id: Mapped[str] = mapped_column(String(64), index=True)
+    tenant_id: Mapped[str] = mapped_column(String(255), index=True)
+    actor: Mapped[str] = mapped_column(String(255))
+    verdict: Mapped[str] = mapped_column(String(32))
+    note: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
