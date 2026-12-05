@@ -1,0 +1,267 @@
+{
+  "schema_version": 1,
+  "diagram_type": "architecture",
+  "meta": {
+    "title": "Tracecroft AI — Full Hybrid Platform Architecture",
+    "output": "docs/archify/ai-sre-rca.html",
+    "visual_preset": "blueprint",
+    "animation": "trace",
+    "quality_profile": "showcase",
+    "engineering_profile": "deployment-ownership"
+  },
+  "components": [
+    {
+      "id": "sre_operator",
+      "type": "external",
+      "label": "SRE Operator",
+      "sublabel": "OIDC PKCE (S256) · en / pt-BR",
+      "tag": "human",
+      "pos": [30, 90],
+      "size": [172, 64],
+      "explanation": "Operators sign in with native OIDC PKCE or reverse-proxy headers, review verified root causes, run preflight doctor, submit RCA feedback, and perform four-eyes remediation approvals."
+    },
+    {
+      "id": "alert_webhooks",
+      "type": "external",
+      "label": "Alert Webhooks",
+      "sublabel": "Alertmanager · PD · Opsgenie · DD",
+      "tag": "multi-source",
+      "pos": [30, 235],
+      "size": [172, 64],
+      "explanation": "Signed webhooks from Alertmanager, PagerDuty, Opsgenie, and Datadog are verified with constant-time HMAC-SHA256, grouped for noise scoring, and optionally dispatched asynchronously."
+    },
+    {
+      "id": "llm_provider",
+      "type": "external",
+      "label": "Optional LLM",
+      "sublabel": "BYOK / Managed · Zero Infra Creds",
+      "tag": "opt-in",
+      "pos": [30, 380],
+      "size": [172, 64],
+      "explanation": "Disabled by default (Zero-LLM). When enabled per tenant via Managed or encrypted BYOK config, receives only pre-redacted JSON and can never author root-cause verdicts or run tools."
+    },
+    {
+      "id": "nextjs_ui",
+      "type": "frontend",
+      "label": "Next.js Workspace",
+      "sublabel": "/ · /alerts · /clusters · /remediation",
+      "tag": "BFF + PKCE",
+      "pos": [275, 90],
+      "size": [182, 64],
+      "explanation": "App Router console with Operational Overview, Alert Noise Report, Cluster Onboarding & Doctor, Persisted Investigation Governance (SHA-256 export, audit, feedback), Guarded Remediation UI, and EN/PT-BR switcher."
+    },
+    {
+      "id": "fastapi_auth",
+      "type": "security",
+      "label": "FastAPI Control Plane",
+      "sublabel": "OIDC · tc_live_ · RBAC · Quotas",
+      "tag": "auth boundary",
+      "pos": [275, 235],
+      "size": [182, 64],
+      "explanation": "Authoritative tenant/cluster RBAC boundary supporting OIDC Discovery + JWKS, scoped tc_live_ API keys, DB memberships, sliding-window rate limiting, and monthly plan quotas."
+    },
+    {
+      "id": "llm_privacy",
+      "type": "security",
+      "label": "Pre-LLM Redactor",
+      "sublabel": "Secrets/PII Scrub · Zero-LLM Gate",
+      "tag": "privacy",
+      "pos": [275, 380],
+      "size": [182, 64],
+      "explanation": "Deterministically scrubs PEM keys, JWTs, Bearer/AWS/GitHub/Tracecroft tokens, DB URI passwords, emails, CPF, SSN, and Luhn payment cards before any outbound LLM call; enforces tenant Zero-LLM and plan quotas."
+    },
+    {
+      "id": "remediator_cp",
+      "type": "security",
+      "label": "Guarded Remediator",
+      "sublabel": "Separate SA · 4-Eyes · Dry-Run",
+      "tag": "opt-in service",
+      "pos": [275, 535],
+      "size": [182, 64],
+      "explanation": "Physically isolated FastAPI service (never mounted on the read-only investigator) enforcing policy gates, server-side dry-run, distinct human approver (four-eyes), drift checks, and rollback."
+    },
+    {
+      "id": "rca_engine",
+      "type": "backend",
+      "label": "Deterministic RCA",
+      "sublabel": "Playbooks · Multi-Root · SHA-256",
+      "tag": "read-only",
+      "pos": [535, 90],
+      "size": [184, 64],
+      "explanation": "Evidence-verified playbook engine producing primary and independent multiple-root verdicts (root_causes), SHA-256 evidence hashes, and deterministic telemetry_coverage degradation reports."
+    },
+    {
+      "id": "orchestrator",
+      "type": "backend",
+      "label": "Agentic Orchestrator",
+      "sublabel": "Leased Jobs · SSE · Budget · Doctor",
+      "tag": "bounded",
+      "pos": [535, 235],
+      "size": [184, 64],
+      "explanation": "Runs allow-listed read-only specialists under strict query/wall-time budgets, PostgreSQL job leases, Last-Event-ID SSE replay, and preflight doctor diagnostics."
+    },
+    {
+      "id": "postgres",
+      "type": "database",
+      "label": "PostgreSQL + pgvector",
+      "sublabel": "Alembic 0001-0004 · Graph · Audit",
+      "tag": "state + Fernet",
+      "pos": [535, 380],
+      "size": [184, 64],
+      "explanation": "Stores investigations, Persistent Awareness Graph, alert groups, audit trail, usage metering, SRE feedback, and Fernet-encrypted BYOK keys & notification routes."
+    },
+    {
+      "id": "rem_gateway",
+      "type": "security",
+      "label": "Remediator Gateway",
+      "sublabel": "WSS · tc_rem_ · 4 Scale RPCs",
+      "tag": "HMAC signed",
+      "pos": [535, 535],
+      "size": [184, 64],
+      "explanation": "Dedicated WebSocket hub accepting only tc_rem_ tokens (rejects investigator tokens with 4403) and transmitting HMAC-signed four-eyes ApprovalAttestation envelopes."
+    },
+    {
+      "id": "notifications",
+      "type": "cloud",
+      "label": "Notifications & Metrics",
+      "sublabel": "Slack / PagerDuty · /metrics · /readyz",
+      "tag": "observability",
+      "pos": [795, 90],
+      "size": [184, 64],
+      "explanation": "Dispatches per-tenant encrypted Slack, PagerDuty, and webhook deep-links, exposes Prometheus /metrics and /readyz probes, and runs scheduled retention purge workers."
+    },
+    {
+      "id": "agent_gateway",
+      "type": "backend",
+      "label": "RO Agent Gateway",
+      "sublabel": "WSS · tc_agt_ · 24 Typed RPCs",
+      "tag": "allow-listed",
+      "pos": [795, 235],
+      "size": [184, 64],
+      "explanation": "HybridToolsRouter and WebSocket RPC hub accepting only tc_agt_ tokens for 24 allow-listed read-only InvestigationTools methods; never proxies raw HTTP or shell commands."
+    },
+    {
+      "id": "ro_agent",
+      "type": "backend",
+      "label": "tracecroft-agent",
+      "sublabel": "Read-Only · Outbound WSS Only",
+      "tag": "Helm chart",
+      "pos": [1075, 235],
+      "size": [184, 64],
+      "explanation": "Lightweight in-cluster agent opening outbound-only WSS connections to the Control Plane with read-only ClusterRole RBAC and zero inbound firewall ports."
+    },
+    {
+      "id": "telemetry_stack",
+      "type": "external",
+      "label": "Cluster Telemetry",
+      "sublabel": "K8s · Prom · Loki · Tempo · DD · ArgoCD",
+      "tag": "live sources",
+      "pos": [1075, 380],
+      "size": [184, 64],
+      "explanation": "Customer-owned Kubernetes API, Prometheus, Loki, Tempo, Datadog, CloudWatch, Argo CD, and stateful PostgreSQL/Kafka/Redis exporters queried strictly read-only."
+    },
+    {
+      "id": "rem_agent",
+      "type": "security",
+      "label": "remediator-agent",
+      "sublabel": "Opt-In · NS Role · deployments/scale",
+      "tag": "separate SA",
+      "pos": [1075, 535],
+      "size": [184, 64],
+      "explanation": "Optional separate Helm release with distinct ServiceAccount and namespace-scoped deployments/scale Role; locally re-verifies HMAC signature, TTL, namespace allow-list, and four-eyes."
+    }
+  ],
+  "boundaries": [
+    {
+      "kind": "region",
+      "label": "Tracecroft AI Control Plane (Managed SaaS or Self-Hosted)",
+      "wraps": [
+        "nextjs_ui",
+        "fastapi_auth",
+        "llm_privacy",
+        "remediator_cp",
+        "rca_engine",
+        "orchestrator",
+        "postgres",
+        "rem_gateway",
+        "notifications",
+        "agent_gateway"
+      ],
+      "pad": 22
+    },
+    {
+      "kind": "security-group",
+      "label": "Read-Only Investigation & Private Data Plane",
+      "wraps": [
+        "nextjs_ui",
+        "fastapi_auth",
+        "llm_privacy",
+        "rca_engine",
+        "orchestrator",
+        "postgres",
+        "notifications",
+        "agent_gateway"
+      ],
+      "pad": 12
+    },
+    {
+      "kind": "security-group",
+      "label": "Isolated Mutation Plane (Opt-In · Separate Service & Identity)",
+      "wraps": ["remediator_cp", "rem_gateway"],
+      "pad": 12
+    },
+    {
+      "kind": "region",
+      "label": "Customer Kubernetes Cluster (Zero Inbound Ports)",
+      "wraps": ["ro_agent", "telemetry_stack", "rem_agent"],
+      "pad": 20
+    }
+  ],
+  "connections": [
+    { "from": "sre_operator", "to": "nextjs_ui", "label": "HTTPS", "variant": "emphasis", "route": "straight" },
+    { "from": "nextjs_ui", "to": "fastapi_auth", "label": "OIDC / BFF", "variant": "security", "route": "straight" },
+    { "from": "alert_webhooks", "to": "fastapi_auth", "label": "HMAC", "variant": "security", "route": "straight" },
+    { "from": "fastapi_auth", "to": "orchestrator", "label": "scoped job", "variant": "emphasis", "route": "straight" },
+    { "from": "orchestrator", "to": "rca_engine", "label": "evidence", "variant": "emphasis", "route": "straight" },
+    { "from": "rca_engine", "to": "notifications", "label": "deep-link", "variant": "dashed", "route": "straight" },
+    { "from": "orchestrator", "to": "postgres", "label": "persist", "route": "straight" },
+    { "from": "orchestrator", "to": "agent_gateway", "label": "24 RPCs", "variant": "emphasis", "route": "straight" },
+    { "from": "ro_agent", "to": "agent_gateway", "label": "outbound WSS", "variant": "security", "route": "straight" },
+    { "from": "ro_agent", "to": "telemetry_stack", "label": "read-only", "route": "straight" },
+    { "from": "fastapi_auth", "to": "llm_privacy", "label": "advisory", "variant": "dashed", "route": "straight" },
+    { "from": "llm_privacy", "to": "llm_provider", "label": "redacted", "variant": "dashed", "route": "straight" },
+    { "from": "postgres", "to": "remediator_cp", "label": "verified RCA", "variant": "dashed", "fromSide": "bottom", "toSide": "top", "route": "orthogonal-v" },
+    { "from": "remediator_cp", "to": "rem_gateway", "label": "4-eyes HMAC", "variant": "security", "route": "straight" },
+    { "from": "rem_agent", "to": "rem_gateway", "label": "outbound WSS", "variant": "security", "route": "straight" },
+    { "from": "rem_agent", "to": "telemetry_stack", "label": "scale patch", "variant": "security", "route": "straight" }
+  ],
+  "cards": [
+    {
+      "dot": "cyan",
+      "title": "Hybrid Outbound-Only Security",
+      "items": [
+        "Customer clusters open zero inbound firewall ports",
+        "Read-only investigator (tc_agt_) allows 24 typed RPCs only",
+        "Opt-in remediator (tc_rem_) uses separate SA and NS Role"
+      ]
+    },
+    {
+      "dot": "emerald",
+      "title": "Deterministic Evidence-First RCA",
+      "items": [
+        "Playbooks and SHA-256 hashes own root-cause verdicts",
+        "Independent multi-root verdicts and degraded coverage hints",
+        "Persistent Awareness Graph tracks topology and changes"
+      ]
+    },
+    {
+      "dot": "rose",
+      "title": "Zero-LLM & Privacy Controls",
+      "items": [
+        "Mandatory pre-LLM secrets & PII redactor on every call",
+        "Per-tenant Zero-LLM, Managed, or Fernet-encrypted BYOK",
+        "Four-eyes HMAC attestation and drift checks for scaling"
+      ]
+    }
+  ]
+}

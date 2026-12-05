@@ -164,6 +164,13 @@ export type Investigation = {
     elapsed_seconds?: number;
     limits?: Record<string, number>;
   };
+  telemetry_coverage?: {
+    mode: 'complete' | 'degraded';
+    available_sources: string[];
+    missing_sources: string[];
+    unassessed_hypotheses: string[];
+    onboarding_hints: string[];
+  } | null;
 };
 
 export type CopilotAnswer = {
@@ -183,12 +190,18 @@ export async function forwardedAuthHeaders(): Promise<Record<string, string>> {
     incoming.get(proxyHeader) ??
     incoming.get('x-forwarded-access-token');
 
-  if (!proxiedToken) return {};
-  return {
-    Authorization: proxiedToken.toLowerCase().startsWith('bearer ')
-      ? proxiedToken
-      : `Bearer ${proxiedToken}`,
-  };
+  if (proxiedToken) {
+    return {
+      Authorization: proxiedToken.toLowerCase().startsWith('bearer ')
+        ? proxiedToken
+        : `Bearer ${proxiedToken}`,
+    };
+  }
+
+  const { getSessionAccessToken } = await import('./auth');
+  const sessionToken = await getSessionAccessToken();
+  if (!sessionToken) return {};
+  return { Authorization: `Bearer ${sessionToken}` };
 }
 
 export class IncidentFetchError extends Error {
@@ -467,3 +480,232 @@ export async function startInvestigation(input: Record<string, string>, mode: 'c
   }
   return { id, kind: mode === 'agentic' ? 'job' : 'incident' };
 }
+
+export type TenantUsageSummary = {
+  tenant_id: string;
+  period_start: string;
+  quota: {
+    tenant_id: string;
+    plan_tier: string;
+    max_clusters: number;
+    max_investigations_per_month: number;
+    retention_days: number;
+    audit_retention_days: number;
+    llm_enabled_allowed: boolean;
+  };
+  investigations_this_month: number;
+  webhooks_this_month: number;
+  llm_requests_this_month: number;
+  quota_enforcement_enabled: boolean;
+};
+
+export type AlertReport = {
+  generated_at: string;
+  since: string;
+  noise_resolve_seconds: number;
+  truncated?: boolean;
+  totals: {
+    occurrences: number;
+    alert_names: number;
+    problems: number;
+    open_problems: number;
+    noise_candidates: number;
+  };
+  problems: Array<{
+    group_id: string;
+    tenant_id: string;
+    cluster: string;
+    namespace?: string | null;
+    target_kind: string;
+    target: string;
+    alert_names: string[];
+    occurrences: number;
+    first_seen: string;
+    last_seen: string;
+    open: boolean;
+  }>;
+  alerts: Array<{
+    tenant_id: string;
+    cluster: string;
+    alert_name: string;
+    occurrences: number;
+    resolved: number;
+    short_lived: number;
+    median_open_seconds?: number | null;
+    noise_candidate: boolean;
+  }>;
+  co_firing: Array<{
+    tenant_id: string;
+    cluster: string;
+    alerts: [string, string];
+    groups: number;
+  }>;
+};
+
+export type ClusterPublic = {
+  id: string;
+  tenant_id: string;
+  name: string;
+  mode: 'agent' | 'direct';
+  telemetry_config: Record<string, unknown>;
+  agent_status: 'pending' | 'connected' | 'disconnected';
+  agent_version?: string | null;
+  last_seen_at?: string | null;
+  created_at: string;
+  updated_at: string;
+};
+
+export type DoctorCheck = {
+  name: string;
+  category: 'persistence' | 'agent' | 'telemetry' | 'awareness';
+  status: 'pass' | 'warn' | 'fail';
+  detail: string;
+  hint: string;
+  latency_ms?: number | null;
+};
+
+export type DoctorReport = {
+  cluster: string;
+  tenant_id: string;
+  overall_status: 'healthy' | 'degraded' | 'unhealthy';
+  persistence: string;
+  cluster_mode: 'agent' | 'direct' | 'demo';
+  agent_connected: boolean;
+  checks: DoctorCheck[];
+  generated_at: string;
+};
+
+export type TenantLlmConfigPublic = {
+  tenant_id: string;
+  mode: 'disabled' | 'managed' | 'byok';
+  base_url?: string | null;
+  model?: string | null;
+  has_api_key: boolean;
+  api_key_fingerprint?: string | null;
+  redact_pii: boolean;
+  max_hypotheses: number;
+  zero_llm_enforced: boolean;
+  updated_by: string;
+  updated_at: string;
+};
+
+export type ApiKeyPublic = {
+  id: string;
+  tenant_id: string;
+  name: string;
+  key_prefix: string;
+  roles: string[];
+  allowed_clusters: string[];
+  expires_at?: string | null;
+  revoked_at?: string | null;
+  last_used_at?: string | null;
+  created_by: string;
+  created_at: string;
+};
+
+export type NotificationRoutePublic = {
+  id: string;
+  tenant_id: string;
+  name: string;
+  channel: 'slack' | 'pagerduty' | 'webhook';
+  cluster_pattern: string;
+  min_severity: string;
+  target_fingerprint: string;
+  enabled: boolean;
+  created_at: string;
+  updated_at: string;
+};
+
+export async function fetchUsageSummary(): Promise<TenantUsageSummary | null> {
+  const base = process.env.API_URL ?? 'http://localhost:8080';
+  try {
+    const res = await fetch(`${base}/api/v1/system/usage`, {
+      cache: 'no-store',
+      headers: await forwardedAuthHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchAlertReport(params?: {
+  cluster?: string;
+  hours?: number;
+}): Promise<{ report: AlertReport | null; status: number }> {
+  const base = process.env.API_URL ?? 'http://localhost:8080';
+  const query = new URLSearchParams();
+  if (params?.cluster) query.set('cluster', params.cluster);
+  if (params?.hours) query.set('hours', String(params.hours));
+  const suffix = query.toString() ? `?${query.toString()}` : '';
+  const res = await fetch(`${base}/api/v1/alerts/report${suffix}`, {
+    cache: 'no-store',
+    headers: await forwardedAuthHeaders(),
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (!res.ok) return { report: null, status: res.status };
+  return { report: await res.json(), status: res.status };
+}
+
+export async function fetchClusters(): Promise<ClusterPublic[]> {
+  const base = process.env.API_URL ?? 'http://localhost:8080';
+  try {
+    const res = await fetch(`${base}/api/v1/clusters`, {
+      cache: 'no-store',
+      headers: await forwardedAuthHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return [];
+    return res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchTenantLlmConfig(): Promise<TenantLlmConfigPublic | null> {
+  const base = process.env.API_URL ?? 'http://localhost:8080';
+  try {
+    const res = await fetch(`${base}/api/v1/tenants/me/llm`, {
+      cache: 'no-store',
+      headers: await forwardedAuthHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return null;
+    return res.json();
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchApiKeys(): Promise<ApiKeyPublic[]> {
+  const base = process.env.API_URL ?? 'http://localhost:8080';
+  try {
+    const res = await fetch(`${base}/api/v1/api-keys`, {
+      cache: 'no-store',
+      headers: await forwardedAuthHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return [];
+    return res.json();
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchNotificationRoutes(): Promise<NotificationRoutePublic[]> {
+  const base = process.env.API_URL ?? 'http://localhost:8080';
+  try {
+    const res = await fetch(`${base}/api/v1/notifications/routes`, {
+      cache: 'no-store',
+      headers: await forwardedAuthHeaders(),
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!res.ok) return [];
+    return res.json();
+  } catch {
+    return [];
+  }
+}
+

@@ -119,7 +119,18 @@ class GuardedRemediationService:
             ),
         )
 
-        static = self.policy.evaluate_static(incident, request)
+        agent_connected = bool(
+            hasattr(self.executor, "has_connected_agent")
+            and self.executor.has_connected_agent(
+                incident.incident.tenant_id,
+                incident.incident.cluster,
+            )
+        )
+        static = self.policy.evaluate_static(
+            incident,
+            request,
+            agent_connected=agent_connected,
+        )
         plan.policy_checks.extend(static.checks)
         if not static.allowed:
             await self._save(plan)
@@ -131,61 +142,70 @@ class GuardedRemediationService:
             )
             return plan
 
+        ctx_tok = (
+            self.executor.set_execution_context(plan.tenant_id, plan)
+            if hasattr(self.executor, "set_execution_context")
+            else None
+        )
         try:
-            current = await self.executor.inspect_scale(
-                plan.cluster,
-                plan.namespace,
-                plan.deployment,
-            )
-        except Exception as exc:
-            plan.status = RemediationPlanStatus.DRY_RUN_FAILED
-            plan.failure = f"preflight inspection failed: {exc.__class__.__name__}"
-            await self._save(plan)
-            await self._audit(
-                plan,
-                actor=actor,
-                action="remediation.preflight_failed",
-                detail={"error": plan.failure},
-            )
-            return plan
+            try:
+                current = await self.executor.inspect_scale(
+                    plan.cluster,
+                    plan.namespace,
+                    plan.deployment,
+                )
+            except Exception as exc:
+                plan.status = RemediationPlanStatus.DRY_RUN_FAILED
+                plan.failure = f"preflight inspection failed: {exc.__class__.__name__}"
+                await self._save(plan)
+                await self._audit(
+                    plan,
+                    actor=actor,
+                    action="remediation.preflight_failed",
+                    detail={"error": plan.failure},
+                )
+                return plan
 
-        runtime = self.policy.evaluate_runtime(request, current.replicas)
-        plan.policy_checks.extend(runtime.checks)
-        if not runtime.allowed:
-            plan.status = RemediationPlanStatus.POLICY_DENIED
-            await self._save(plan)
-            await self._audit(
-                plan,
-                actor=actor,
-                action="remediation.policy_denied",
-                detail={"checks": runtime.checks},
-            )
-            return plan
+            runtime = self.policy.evaluate_runtime(request, current.replicas)
+            plan.policy_checks.extend(runtime.checks)
+            if not runtime.allowed:
+                plan.status = RemediationPlanStatus.POLICY_DENIED
+                await self._save(plan)
+                await self._audit(
+                    plan,
+                    actor=actor,
+                    action="remediation.policy_denied",
+                    detail={"checks": runtime.checks},
+                )
+                return plan
 
-        plan.rollback = {
-            "action_type": "scale_deployment",
-            "previous_replicas": current.replicas,
-            "resource_version": current.resource_version,
-        }
-        try:
-            plan.dry_run = await self.executor.dry_run_scale(
-                plan.cluster,
-                plan.namespace,
-                plan.deployment,
-                plan.desired_replicas,
-                current,
-            )
-        except Exception as exc:
-            plan.status = RemediationPlanStatus.DRY_RUN_FAILED
-            plan.failure = f"dry-run failed: {exc.__class__.__name__}"
-            await self._save(plan)
-            await self._audit(
-                plan,
-                actor=actor,
-                action="remediation.dry_run_failed",
-                detail={"error": plan.failure},
-            )
-            return plan
+            plan.rollback = {
+                "action_type": "scale_deployment",
+                "previous_replicas": current.replicas,
+                "resource_version": current.resource_version,
+            }
+            try:
+                plan.dry_run = await self.executor.dry_run_scale(
+                    plan.cluster,
+                    plan.namespace,
+                    plan.deployment,
+                    plan.desired_replicas,
+                    current,
+                )
+            except Exception as exc:
+                plan.status = RemediationPlanStatus.DRY_RUN_FAILED
+                plan.failure = f"dry-run failed: {exc.__class__.__name__}"
+                await self._save(plan)
+                await self._audit(
+                    plan,
+                    actor=actor,
+                    action="remediation.dry_run_failed",
+                    detail={"error": plan.failure},
+                )
+                return plan
+        finally:
+            if ctx_tok is not None and hasattr(self.executor, "reset_execution_context"):
+                self.executor.reset_execution_context(ctx_tok)
 
         plan.status = RemediationPlanStatus.AWAITING_APPROVAL
         await self._save(plan)
@@ -354,7 +374,18 @@ class GuardedRemediationService:
             desired_replicas=plan.desired_replicas,
             rationale=plan.rationale,
         )
-        static = self.policy.evaluate_static(incident, request)
+        agent_connected = bool(
+            hasattr(self.executor, "has_connected_agent")
+            and self.executor.has_connected_agent(
+                incident.incident.tenant_id,
+                incident.incident.cluster,
+            )
+        )
+        static = self.policy.evaluate_static(
+            incident,
+            request,
+            agent_connected=agent_connected,
+        )
         runtime = self.policy.evaluate_runtime(
             request,
             int(plan.rollback["previous_replicas"]),
@@ -373,6 +404,11 @@ class GuardedRemediationService:
             )
             return plan
 
+        ctx_tok = (
+            self.executor.set_execution_context(plan.tenant_id, plan)
+            if hasattr(self.executor, "set_execution_context")
+            else None
+        )
         try:
             plan.execution = await self.executor.execute_scale(
                 plan.cluster,
@@ -404,6 +440,9 @@ class GuardedRemediationService:
                 detail={"error": plan.failure},
             )
             return plan
+        finally:
+            if ctx_tok is not None and hasattr(self.executor, "reset_execution_context"):
+                self.executor.reset_execution_context(ctx_tok)
 
         plan.status = RemediationPlanStatus.EXECUTED
         plan.executed_at = datetime.now(timezone.utc)
@@ -435,6 +474,11 @@ class GuardedRemediationService:
             expected_status=RemediationPlanStatus.EXECUTED,
         )
         previous_replicas = int(plan.rollback["previous_replicas"])
+        ctx_tok = (
+            self.executor.set_execution_context(plan.tenant_id, plan)
+            if hasattr(self.executor, "set_execution_context")
+            else None
+        )
         try:
             execution_resource_version = plan.execution.get("resource_version")
             if not execution_resource_version:
@@ -465,6 +509,9 @@ class GuardedRemediationService:
                 detail=plan.rollback_execution,
             )
             return plan
+        finally:
+            if ctx_tok is not None and hasattr(self.executor, "reset_execution_context"):
+                self.executor.reset_execution_context(ctx_tok)
 
         plan.status = RemediationPlanStatus.ROLLED_BACK
         plan.rolled_back_at = datetime.now(timezone.utc)

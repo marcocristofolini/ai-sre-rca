@@ -9,27 +9,48 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    app_name: str = "AI SRE RCA"
+    app_name: str = "Tracecroft AI"
     demo_mode: bool = True
     log_level: str = "INFO"
+    log_json: bool = False
     database_url: str | None = None
+    auto_migrate_on_startup: bool = False
+    control_plane_encryption_key: str | None = None
+
+    # Observability & traffic protection
+    metrics_enabled: bool = True
+    metrics_auth_token: str | None = None
+    rate_limit_enabled: bool = False
+    rate_limit_requests_per_minute: int = Field(default=120, ge=1, le=100000)
+    rate_limit_webhook_requests_per_minute: int = Field(default=300, ge=1, le=100000)
+
+    # Metering & plan quotas (Open-Core control plane foundation)
+    quota_enforcement_enabled: bool = False
+    default_max_clusters: int = Field(default=3, ge=1, le=10000)
+    default_max_investigations_per_month: int = Field(default=500, ge=1, le=10000000)
 
     # Operational productization
     auth_enabled: bool = False
     oidc_issuer: str | None = None
     oidc_audience: str | None = None
     oidc_jwks_url: str | None = None
+    oidc_discovery_cache_seconds: int = Field(default=3600, ge=60, le=86400)
     oidc_algorithms: str = "RS256,ES256"
     oidc_roles_claim: str = "roles"
     oidc_tenant_claim: str = "tenant"
     oidc_clusters_claim: str = "clusters"
+    tenant_membership_strict: bool = False
     default_tenant_id: str = "default"
+    public_ui_url: str | None = None
+    agent_gateway_public_url: str | None = None
     viewer_role: str = "viewer"
     investigator_role: str = "investigator"
     admin_role: str = "admin"
     remediator_role: str = "remediator"
     alertmanager_webhook_token: str | None = None
     alertmanager_tenant_id: str = "default"
+    webhook_async_enabled: bool = False
+    webhook_replay_window_seconds: int = Field(default=300, ge=30, le=3600)
     # Records and groups incoming alerts for the noise report; never changes what is investigated.
     alert_grouping_enabled: bool = False
     alert_group_window_seconds: int = Field(default=900, ge=60, le=86400)
@@ -43,6 +64,7 @@ class Settings(BaseSettings):
 
     incident_retention_days: int = 30
     audit_retention_days: int = 90
+    incident_retention_tenant_id: str | None = None
 
     query_budget_enabled: bool = True
     query_budget_max_calls: int = 80
@@ -139,6 +161,7 @@ class Settings(BaseSettings):
     remediation_max_replicas: int = 20
     remediation_max_replica_delta: int = 3
     remediation_cluster_config_json: str = "{}"
+    remediation_signing_secret: str | None = None
 
     # Optional JSON map keyed by logical cluster name. Each entry can override
     # kubernetes_api_url/token_file/ca_file and Prometheus/Loki/Tempo/Argo CD URLs.

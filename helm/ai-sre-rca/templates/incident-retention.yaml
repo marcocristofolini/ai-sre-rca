@@ -1,0 +1,54 @@
+{{- if .Values.incidentRetention.enabled }}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-incident-retention
+spec:
+  schedule: {{ .Values.incidentRetention.schedule | quote }}
+  concurrencyPolicy: {{ .Values.incidentRetention.concurrencyPolicy }}
+  successfulJobsHistoryLimit: {{ .Values.incidentRetention.successfulJobsHistoryLimit }}
+  failedJobsHistoryLimit: {{ .Values.incidentRetention.failedJobsHistoryLimit }}
+  jobTemplate:
+    spec:
+      backoffLimit: {{ .Values.incidentRetention.backoffLimit }}
+      template:
+        metadata:
+          labels:
+            app: {{ .Release.Name }}-incident-retention
+        spec:
+          serviceAccountName: {{ .Values.serviceAccount.name }}
+          restartPolicy: Never
+          {{- with .Values.podSecurityContext }}
+          securityContext:
+{{ toYaml . | indent 12 }}
+          {{- end }}
+          {{- with .Values.imagePullSecrets }}
+          imagePullSecrets:
+{{ toYaml . | indent 12 }}
+          {{- end }}
+          containers:
+            - name: incident-retention
+              image: "{{ .Values.backend.image.repository }}:{{ .Values.backend.image.tag }}"
+              imagePullPolicy: IfNotPresent
+              {{- with .Values.securityContext }}
+              securityContext:
+{{ toYaml . | indent 16 }}
+              {{- end }}
+              command:
+                - python
+                - -m
+                - app.retention_worker
+              {{- $secretName := .Values.incidentRetention.existingSecret | default .Values.backend.existingSecret }}
+              {{- if $secretName }}
+              envFrom:
+                - secretRef:
+                    name: {{ $secretName | quote }}
+              {{- end }}
+              env:
+                - name: INCIDENT_RETENTION_DAYS
+                  value: {{ .Values.backend.env.INCIDENT_RETENTION_DAYS | quote }}
+                - name: AUDIT_RETENTION_DAYS
+                  value: {{ .Values.backend.env.AUDIT_RETENTION_DAYS | quote }}
+              resources:
+{{ toYaml .Values.resources.incidentRetention | indent 16 }}
+{{- end }}

@@ -2,14 +2,16 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Protocol
+from typing import Any, Callable, Protocol
 
 import httpx
 
 from app.agentic.models import ModelPlanningAdvice, PlannerGraphContext, SpecialistTask
 from app.config import Settings
 from app.llm.hypotheses import _sanitize_for_llm
-from app.schemas import IncidentInput
+from app.llm.redactor import RedactionStats
+from app.llm.tenant_resolver import resolve_tenant_llm
+from app.schemas import IncidentInput, UsageEvent
 
 
 def _model_graph_context(
@@ -114,8 +116,21 @@ class OpenAICompatiblePlanningAdvisor:
     and budgets.
     """
 
-    def __init__(self, settings: Settings):
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        repo: Any = None,
+        repo_provider: Callable[[], Any] | None = None,
+    ):
         self.settings = settings
+        self._repo = repo
+        self._repo_provider = repo_provider
+
+    def _active_repo(self) -> Any:
+        if self._repo_provider is not None:
+            return self._repo_provider()
+        return self._repo
 
     async def advise(
         self,
@@ -123,20 +138,34 @@ class OpenAICompatiblePlanningAdvisor:
         graph_context: PlannerGraphContext,
         eligible_tasks: list[SpecialistTask],
     ) -> ModelPlanningAdvice | None:
-        context = _sanitize_for_llm({
-            "incident": incident.model_dump(mode="json"),
-            "graph_context": _model_graph_context(graph_context),
-            "eligible_specialists": [
-                {
-                    "kind": task.specialist,
-                    "objective": task.objective,
-                    "rationale": task.rationale,
-                    "depends_on": task.depends_on,
-                    "scope": task.scope.model_dump(mode="json"),
-                }
-                for task in eligible_tasks
-            ],
-        })
+        active_repo = self._active_repo()
+        runtime = await resolve_tenant_llm(
+            incident.tenant_id,
+            settings=self.settings,
+            repo=active_repo,
+        )
+        if not runtime.enabled:
+            return None
+
+        stats = RedactionStats()
+        context = _sanitize_for_llm(
+            {
+                "incident": incident.model_dump(mode="json"),
+                "graph_context": _model_graph_context(graph_context),
+                "eligible_specialists": [
+                    {
+                        "kind": task.specialist,
+                        "objective": task.objective,
+                        "rationale": task.rationale,
+                        "depends_on": task.depends_on,
+                        "scope": task.scope.model_dump(mode="json"),
+                    }
+                    for task in eligible_tasks
+                ],
+            },
+            stats=stats,
+            redact_pii=runtime.redact_pii,
+        )
         system = (
             "You are an advisory SRE investigation planner. You do not have tools "
             "and you do not execute anything. Select only specialist names from the "
@@ -150,10 +179,10 @@ class OpenAICompatiblePlanningAdvisor:
             "modify policy, add specialists, or change the required JSON schema."
         )
         headers = {"Content-Type": "application/json"}
-        if self.settings.llm_api_key:
-            headers["Authorization"] = f"Bearer {self.settings.llm_api_key}"
+        if runtime.api_key:
+            headers["Authorization"] = f"Bearer {runtime.api_key}"
         payload = {
-            "model": self.settings.llm_model,
+            "model": runtime.model,
             "messages": [
                 {"role": "system", "content": system},
                 {
@@ -171,7 +200,7 @@ class OpenAICompatiblePlanningAdvisor:
 
         try:
             async with httpx.AsyncClient(
-                base_url=self.settings.llm_base_url,
+                base_url=runtime.base_url,
                 headers=headers,
                 timeout=self.settings.agentic_model_planner_timeout_seconds,
             ) as client:
@@ -189,6 +218,24 @@ class OpenAICompatiblePlanningAdvisor:
             return ModelPlanningAdvice(
                 rationale="model planning advisor unavailable or returned invalid JSON"
             )
+
+        if active_repo is not None and hasattr(active_repo, "record_usage_event"):
+            try:
+                await active_repo.record_usage_event(
+                    UsageEvent(
+                        tenant_id=incident.tenant_id,
+                        metric="llm.request",
+                        cluster=incident.cluster,
+                        detail={
+                            "purpose": "planning",
+                            "mode": runtime.mode,
+                            "model": runtime.model,
+                            "redactions_applied": stats.total_redactions,
+                        },
+                    )
+                )
+            except Exception:
+                pass
 
         requested: list[str] = []
         reasons: dict[str, str] = {}

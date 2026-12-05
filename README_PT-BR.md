@@ -1,39 +1,52 @@
-# Tracecroft AI
+<p align="center">
+  <img src="docs/images/tracecroft-logo.svg" alt="Tracecroft AI — Plataforma de Investigação SRE Baseada em Evidências e Remediação Controlada" width="680" />
+</p>
 
-**Investigação de Kubernetes e serviços distribuídos baseada em evidências.** O Tracecroft AI (evolução do projeto AI SRE RCA) reúne coleta delimitada de telemetria, investigações persistentes e assistência conversacional com avaliação determinística de causa raiz.
+<p align="center">
+  <strong>Investigação de incidentes baseada em evidências e remediação controlada para Kubernetes e serviços distribuídos.</strong><br/>
+  <strong>Versão: <code>0.8.0-rc.3</code></strong> (<a href="VERSION">VERSION</a>) · <a href="README.md">English</a> · <a href="docs/archify/ai-sre-rca.html">Arquitetura Archify Interativa</a> · <a href="website/README.md">Código do Website</a>
+</p>
 
-**Versão: `0.8.0-rc.3`** ([VERSION](VERSION)); candidata a lançamento em desenvolvimento. [English](README.md).
-
-
-[**Website Tracecroft AI (publicação pendente)**](https://tracecroft-ai.marcocristofolini.dev) · [Código e guia de publicação](website/README.md) · [Arquitetura Archify interativa](docs/archify/ai-sre-rca.html)
-
-> **Marca e repositório:** Tracecroft AI é o nome do produto. O repositório continua `ai-sre-rca` para preservar URLs, histórico, referências técnicas e integrações. Benchmarks e capturas anteriores mantêm sua proveniência original.
+> **Marca e repositório:** **Tracecroft AI** é o nome do produto. O repositório continua `ai-sre-rca` para preservar URLs, histórico, referências Helm/container e integrações.
 
 ## Problemas que resolve
 
-Responder a um incidente exige cruzar estado do Kubernetes, métricas, logs, traces, mudanças recentes e incidentes anteriores. O AI SRE RCA reúne essas informações em um workspace, registra a origem das evidências e diferencia mecanismos de falha observados de correlações. A falta de evidência resulta em diagnóstico inconclusivo.
+Responder a um incidente exige cruzar estado do Kubernetes, métricas, logs, traces, dependências stateful, tempestades de alertas, mudanças recentes e incidentes anteriores. O **Tracecroft AI** reúne essas informações em um workspace multi-tenant, registra a origem exata de cada evidência com hash SHA-256 e diferencia mecanismos de falha observados de correlações. Telemetria ausente ou incompleta falha de modo seguro (*fail-closed*) com relatório determinístico de `telemetry_coverage`.
 
-## Capacidades atuais
+## Arquitetura Híbrida Completa (Archify)
+
+![Arquitetura híbrida completa da Tracecroft AI gerada com Archify: operador SRE, webhooks de alerta, workspace Next.js, Control Plane FastAPI, RCA determinístico e orquestrador agentic, redator pré-LLM de segredos/PII e gate Zero-LLM/BYOK, PostgreSQL/pgvector, Guarded Remediator isolado four-eyes, tracecroft-agent somente leitura outbound e remediator-agent opt-in no cluster do cliente](docs/images/ai-sre-rca-archify.png)
+
+[**Explore a arquitetura interativa do Archify**](docs/archify/ai-sre-rca.html) (baixe o HTML autossuficiente e abra localmente para inspecionar cada componente, rastrear fluxos e alternar temas) · [Especificação JSON Archify](docs/archify/tracecroft-architecture.json) · [Diagrama expandido](docs/images/ai-sre-rca-architecture.svg)
+
+### Fronteiras de arquitetura e segurança
+
+1. **Conectividade Híbrida Outbound-Only (Zero Portas de Entrada):** Os clusters do cliente instalam `helm/tracecroft-agent` (`ClusterRole` somente leitura), que abre conexão WSS apenas de saída (`tc_agt_...`) para o Agent Gateway do Control Plane com **24 RPCs tipados em allow-list** — nunca proxy HTTP aberto ou shell. O modo self-hosted direto permanece suportado.
+2. **Multi-Tenancy Dinâmico e Autenticação:** OIDC Discovery + login nativo Next.js PKCE (`S256`), fallback por header de reverse-proxy, API keys com escopo (`tc_live_...`), RBAC em banco, rate limiting e quotas/metering mensais por tenant.
+3. **Zero-LLM por Padrão e Redator Pré-LLM Obrigatório:** Os vereditos de causa raiz são **100% determinísticos**. Recursos opcionais de LLM (hipóteses, planejador consultivo e Copilot) são configuráveis por tenant (`disabled` Zero-LLM, `managed` ou `byok` cifrado com Fernet) e passam sempre pelo redator determinístico de segredos e PII (chaves PEM, JWTs, tokens Bearer/AWS/GitHub/Tracecroft, senhas em URIs, e-mails, CPF, SSN e cartões Luhn).
+4. **Remediação Controlada Fisicamente Isolada (Opt-In Four-Eyes):** Serviço FastAPI separado (`app.remediation.main:app`, nunca montado no investigador somente leitura). Clusters que optarem por escalonamento instalam o chart separado `helm/tracecroft-remediator-agent` com `ServiceAccount` próprio, `Role` por namespace apenas para `deployments/scale`, token dedicado `tc_rem_...`, atestado HMAC *four-eyes*, dry-run, detecção de drift e rollback.
+
+## Capacidades da plataforma
 
 | Área | Comportamento implementado |
 | --- | --- |
-| Escopo de investigação | Seleção de Pod, Service, Deployment e StatefulSet a partir de inventário autorizado, com janela temporal limitada. Deployment → ReplicaSet → Pod e StatefulSet → Pod são resolvidos por UIDs e ownerReferences de controladores. |
-| Orquestrador persistente | Execução limitada de especialistas somente leitura, jobs persistidos, submissão idempotente, leases, limites de concorrência e recuperação. Progresso SSE com replay e alternativa por polling. APIs síncronas continuam disponíveis. |
-| Copilot | Perguntas sobre causas independentes verificadas, evidências, hipóteses descartadas, cronologia e próximos passos. Respostas determinísticas citam evidências autorizadas e preservam a incerteza sem depender de modelo. |
-| Investigação interativa | Solicitação em linguagem natural com seleção explícita de inventário e período gera proposta tipada. O usuário revisa escopo e orçamento antes de confirmar a criação do job. Texto livre nunca concede escopo nem escolhe ferramentas. |
-| RCA determinístico | Verificação de integridade e referências, pontuação por playbooks, precedência Kubernetes/telemetria e múltiplas causas verificadas de forma independente (`root_causes`), sustentadas por condições atuais de Node ou traces causais recorrentes. Modelos não alteram vereditos nem executam remediação. |
-| Contexto persistente | Awareness Graph com inventário autoritativo, histórico, tombstones, mudanças e topologia limitada; memória de incidentes em PostgreSQL/pgvector. Similaridade histórica é contexto, não prova causal. |
-| Workspace | Progresso dos especialistas, evidências, hipóteses, cronologia, causas primária e secundárias verificadas com links para evidências e perguntas sobre as investigações concluídas. |
+| **Interface Web Operacional (`en` + `pt-BR`)** | Visão Geral (`/`), Incidentes (`/incidents`, `/incidents/new`), Agrupamento e Ruído de Alertas (`/alerts`), Onboarding de Clusters, Doctor e Configurações (`/clusters`), Remediação Controlada Four-Eyes (`/remediation`), Grafo (`/awareness`), Operação (`/ops`), Demos (`/demo`, `/trace`, `/stateful/*`) e seletor `EN / PT-BR`. |
+| **RCA Determinístico Multicausal** | Integridade SHA-256 de evidências, playbooks com precedência Kubernetes, múltiplas causas raiz independentes (`root_causes`) e cobertura determinística (`telemetry_coverage`) em modo degradado. |
+| **Orquestrador Agentic & Preflight Doctor** | Especialistas somente leitura sob orçamento de chamadas/tempo, leases em PostgreSQL, SSE com replay (`Last-Event-ID`) + polling e diagnósticos `doctor` via CLI e API. |
+| **Agentes Híbridos** | `helm/tracecroft-agent` (somente leitura outbound WSS, 24 RPCs) e `helm/tracecroft-remediator-agent` opt-in (SA separado, `Role` de `deployments/scale`, validação local de HMAC/TTL/4-eyes). |
+| **Webhooks Multi-Fonte & Ruído de Alertas** | Webhooks assinados com HMAC-SHA256 para Alertmanager, PagerDuty, Opsgenie e Datadog; processamento assíncrono opcional; agrupamento de problemas e pontuação de alertas ruidosos. |
+| **Privacidade LLM, Zero-LLM & BYOK** | Redator pré-LLM obrigatório, API `GET/PUT /api/v1/tenants/me/llm`, bloqueio por plano/quota e metering `llm.request` com contagem de redações. |
+| **Governança & Operação em Produção** | Migrations Alembic (`0001`–`0004`), PostgreSQL + pgvector, export JSON verificado, trilha de auditoria, feedback SRE, rotas de notificação cifradas, `/readyz`, `/metrics`, JSON logs + `X-Request-ID`, worker de retenção e Helm Chart `helm/ai-sre-rca/` endurecido (`Ingress`, `HPA`, `PDB`, `ServiceMonitor`, hook `db-migrate`, CronJob de retenção). |
 
-Os modos de worker ainda são identificados como experimentais (leases em PostgreSQL ou memória volátil no processo). A execução agentic está implementada, mas exige ativação (`AGENTIC_EXECUTION_ENABLED=true`). O planejamento opcional assistido por modelo é experimental e possui controle separado; o servidor recompila apenas tarefas permitidas.
-
-## Nova identidade visual Tracecroft AI
+## Identidade visual Tracecroft AI
 
 [Guia da marca, cores e aplicações](docs/tracecroft-brand.md) · [Código do website](website/) · [Capturas verificadas](#imagens-da-aplicação-em-funcionamento--demonstração-local)
 
-O símbolo **T** inspirado em circuitos representa traces de serviços convergindo para evidências verificadas. A identidade grafite, ciano e violeta integra a interface e o website bilíngue independente, sem alterar permissões de investigação, vereditos determinísticos ou remediação. O [website](website/) reúne as cinco capturas reais verificadas, o desenho Archify autossuficiente, funcionalidades, integrações e metodologia de validação.
+O emblema geométrico **T** em prisma convergente sintetiza fluxos de telemetria distribuída em um losango central luminoso — simbolizando causa raiz verificada por evidências sob controle humano explícito.
 
-![Símbolo Tracecroft AI inspirado em circuitos](frontend/public/tracecroft-mark.svg)
+<p align="left">
+  <img src="frontend/public/tracecroft-mark.svg" alt="Emblema geométrico Tracecroft AI" width="76" />
+</p>
 
 ## Diagnóstico de múltiplas causas independentes
 
@@ -44,37 +57,19 @@ O campo original `root_cause` permanece como causa primária, preservando a comp
 | Benchmark sintético `b002` | `container-oom` + `node-not-ready` (condições verificadas de Pod e Node) | Completo em Classic, Agentic e Copilot |
 | Benchmark Kind descartável `l002` | `container-oom` + `trace-causal-propagation` (ancestralidade independente e recorrente de traces) | Completo nos três caminhos; integridade aprovada |
 
-Evidência desconhecida, desatualizada, ausente ou conflitante impede afirmações injustificadas. Causas extras sem suporte contam como **confirmações falsas**, nunca como diagnósticos corretos. `resolved` significa que o diagnóstico foi concluído, **não** que o serviço se recuperou. Veja o [relatório multicausal](docs/rca-benchmark-v23-multicausal-results.md) e a [metodologia do benchmark](docs/rca-benchmark.md).
+Evidência desconhecida, desatualizada, ausente ou conflitante impede afirmações injustificadas. `resolved` significa que o diagnóstico foi concluído, **não** que o serviço se recuperou. Veja o [relatório multicausal](docs/rca-benchmark-v23-multicausal-results.md) e a [metodologia do benchmark](docs/rca-benchmark.md).
 
 ## Imagens da aplicação em funcionamento — demonstração local
 
 Cinco imagens foram capturadas no Chromium em **22 de outubro de 2026** com o frontend Next.js compilado para produção. Quatro rotas utilizaram um **backend FastAPI demonstrativo com adaptadores sintéticos**, todas com HTTP 200 e sem erros de página. A quinta exibe um **resultado congelado e com integridade validada de uma investigação controlada no Kind descartável**, reproduzido em modo somente leitura. Nenhuma representa incidente em produção. Clique para ampliar.
 
-**Duas causas independentes em incidente controlado no Kind:** o diagnóstico `l002` registrado é exibido na interface Next.js em execução, com um encerramento por OOM e outra causa comprovada por traces. O cluster era descartável; a tela foi verificada reproduzindo o resultado em modo somente leitura.
-
-[![AI SRE RCA em execução local exibindo duas causas raiz independentes verificadas e links para evidências do ambiente Kind](docs/images/app-multicausal-kind-running.png)](docs/images/app-multicausal-kind-running.png)
+[![Tracecroft AI em execução local exibindo duas causas raiz independentes verificadas e links para evidências do ambiente Kind](docs/images/app-multicausal-kind-running.png)](docs/images/app-multicausal-kind-running.png)
 
 | Investigação RCA de Kubernetes | Investigação de traces distribuídos |
 | --- | --- |
-| [![Aplicação AI SRE RCA em execução com diagnóstico Kubernetes e evidências](docs/images/app-investigation-running.png)](docs/images/app-investigation-running.png) | [![Aplicação AI SRE RCA em execução mostrando uma falha propagada em traces](docs/images/app-trace-running.png)](docs/images/app-trace-running.png) |
+| [![Aplicação em execução com diagnóstico Kubernetes e evidências](docs/images/app-investigation-running.png)](docs/images/app-investigation-running.png) | [![Aplicação em execução mostrando uma falha propagada em traces](docs/images/app-trace-running.png)](docs/images/app-trace-running.png) |
 | **Investigação de dependências stateful** | **Awareness Graph e topologia** |
 | [![Aplicação em execução investigando dependência PostgreSQL](docs/images/app-dependencies-running.png)](docs/images/app-dependencies-running.png) | [![Aplicação em execução com a visualização do grafo de awareness](docs/images/app-awareness-running.png)](docs/images/app-awareness-running.png) |
-
-As rotas demonstrativas mostram uma causa principal; a captura adicional do Kind mostra duas causas identificadas durante uma execução controlada com telemetria real. Consulte o [relatório de benchmark multicausal e validação local](docs/rca-benchmark-v23-multicausal-results.md). As imagens não representam incidentes de produção.
-
-## Arquitetura e segurança
-
-![Arquitetura de investigação Archify: operador SRE, interface Next.js, autorização FastAPI, fluxos clássico e agentic opcional, evidências somente leitura, avaliação determinística e persistência PostgreSQL](docs/images/ai-sre-rca-archify.png)
-
-[**Explore a arquitetura interativa do Archify**](docs/archify/ai-sre-rca.html) (baixe o HTML autossuficiente e abra-o localmente) · [Arquitetura completa do sistema](docs/images/ai-sre-rca-architecture.svg)
-
-*O desenho do Archify representa apenas o fluxo de investigação. A execução de remediações e a validação de releases são separadas e não fazem parte desta visualização.*
-
-O Next.js encaminha autenticação ao FastAPI. Verificações de papel e escopo de tenant/cluster no backend protegem incidentes, evidências, jobs e progresso. O PostgreSQL armazena investigações, observações do grafo, auditoria e jobs; o pgvector oferece similaridade com embeddings determinísticos por hash.
-
-Os adaptadores de investigação são somente leitura. Textos recuperados, logs e respostas de modelos são dados não confiáveis. O Copilot limita contexto e saída do modelo, verifica citações na investigação autorizada e usa resposta determinística quando o modelo está indisponível ou sua saída é rejeitada. Esses controles não garantem a correção factual de toda frase gerada.
-
-A remediação tem serviço e credenciais separados e fica desativada por padrão: propostas tipadas, políticas, dry-run, aprovação humana, verificação de divergência e execução auditada de ações permitidas. A ação atual é `scale_deployment`; o Copilot não a invoca. Consulte [arquitetura](docs/architecture.pt-BR.md) e [remediação](docs/remediation.pt-BR.md).
 
 ## Integrações e pré-requisitos de telemetria
 

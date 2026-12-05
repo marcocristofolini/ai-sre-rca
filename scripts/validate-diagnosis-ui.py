@@ -123,7 +123,10 @@ with (OUT / 'fixture-frontend.log').open('w') as log:
             browser = playwright.chromium.launch()
             page = browser.new_page(viewport={'width': 1440, 'height': 1000}, locale='pt-BR')
             watch_browser(page)
-            for path, name in [('/', 'kubernetes'), ('/trace', 'trace'), ('/stateful/postgresql', 'postgresql'), ('/stateful/kafka', 'kafka'), ('/stateful/redis', 'redis')]:
+            page.goto(FRONTEND, wait_until='networkidle')
+            expect(page.get_by_text('Tracecroft AI').first).to_be_visible()
+            checks.append('overview: operational landing page renders cleanly')
+            for path, name in [('/demo', 'kubernetes'), ('/trace', 'trace'), ('/stateful/postgresql', 'postgresql'), ('/stateful/kafka', 'kafka'), ('/stateful/redis', 'redis')]:
                 page.goto(f'{FRONTEND}{path}', wait_until='networkidle')
                 expect(page.get_by_role('heading', name='Informações do alerta', exact=True)).to_be_visible()
                 expect(page.get_by_text('Causa confirmada pelo motor', exact=True)).to_be_visible()
@@ -191,7 +194,7 @@ with (OUT / 'fixture-frontend.log').open('w') as log:
             assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'), 'investigation form mobile overflow'
             page.screenshot(path=str(OUT / 'new-investigation-mobile.png'), full_page=True)
             page.set_viewport_size({'width': 1440, 'height': 1000})
-            page.goto(FRONTEND, wait_until='networkidle')
+            page.goto(f'{FRONTEND}/demo', wait_until='networkidle')
             expect(page.get_by_role('img', name='Entidades e relações observadas nesta investigação')).to_be_visible()
             expected_nodes = len({endpoint for edge in baseline['graph_edges'] for endpoint in (edge['source'], edge['target'])})
             expect(page.locator('.incidentTopologyNode')).to_have_count(min(48, expected_nodes))

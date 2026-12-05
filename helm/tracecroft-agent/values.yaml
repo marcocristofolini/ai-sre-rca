@@ -1,0 +1,31 @@
+image:
+  repository: ghcr.io/marcocristofolini/ai-sre-rca-backend
+  tag: "0.8.0-rc.3"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+replicas: 1
+
+clusterName: ""
+controlPlaneUrl: ""
+# Recommended for production: reference a pre-existing Kubernetes Secret containing TRACECROFT_AGENT_TOKEN.
+existingSecret: ""
+agentToken: ""
+
+serviceAccount:
+  create: true
+  name: tracecroft-agent
+
+telemetry:
+  prometheusUrl: "http://prometheus-operated.monitoring.svc:9090"
+  lokiUrl: "http://loki-gateway.logging.svc:3100"
+  tempoUrl: "http://tempo-query-frontend.tracing.svc:3200"
+  argocdUrl: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi

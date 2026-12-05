@@ -31,6 +31,8 @@ class RemediationPolicy:
         self,
         incident: InvestigationResult,
         request: ScaleDeploymentPlanRequest,
+        *,
+        agent_connected: bool = False,
     ) -> PolicyDecision:
         root_hypothesis = next(
             (
@@ -159,8 +161,9 @@ class RemediationPolicy:
             ),
             self._check(
                 "remediation_cluster_registry",
-                incident.incident.cluster in self.settings.remediation_cluster_config,
-                f"cluster={incident.incident.cluster}",
+                incident.incident.cluster in self.settings.remediation_cluster_config
+                or agent_connected,
+                f"cluster={incident.incident.cluster}; agent_connected={agent_connected}",
             ),
         ]
         return PolicyDecision(

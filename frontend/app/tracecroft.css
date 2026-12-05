@@ -19,3 +19,51 @@ body { background-color:var(--bg);background-image:radial-gradient(ellipse 60% 4
 .linkedEvidence a,.diagnosis a:not(.brand) {text-underline-offset:3px}
 @media(max-width:768px){.topbar{align-items:flex-start;flex-wrap:wrap}.topActions{flex-wrap:wrap}.brand{font-size:14px}}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+
+/* Entrega 6: Overview, Alerts, Clusters, Governance & Locale Switcher */
+.localeSwitcher { display:inline-flex;border:1px solid rgba(149,166,202,.24);border-radius:8px;overflow:hidden;margin-left:4px }
+.localeBtn { background:transparent;color:#A0ADC4;border:0;padding:5px 9px;font-size:11px;font-weight:600;cursor:pointer }
+.localeBtn.active { background:rgba(64,221,205,.18);color:#54E5D8 }
+.tcPage { display:flex;flex-direction:column;gap:20px;padding-bottom:48px }
+.tcHero { display:flex;justify-content:space-between;align-items:flex-start;gap:24px;flex-wrap:wrap }
+.tcHero h1 { margin:6px 0 8px }
+.tcIdentityBox { display:grid;gap:8px;min-width:220px;padding:14px 16px;border:1px solid rgba(149,166,202,.18);border-radius:12px;background:rgba(8,12,22,.55) }
+.tcKpiGrid { display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:14px }
+.tcKpiCard { display:flex;flex-direction:column;gap:8px;padding:16px }
+.tcKpiCard strong { font-size:22px;color:#F4F8FF }
+.tcTwoCol { display:grid;grid-template-columns:repeat(auto-fit,minmax(360px,1fr));gap:18px }
+.tcSectionHead { display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:14px;flex-wrap:wrap }
+.tcSectionHead h2,.tcSectionHead h3 { margin:0 }
+.tcStackList { display:flex;flex-direction:column;gap:10px }
+.tcListCard { display:block;padding:12px 14px;border:1px solid rgba(149,166,202,.16);border-radius:12px;background:rgba(8,12,22,.45);color:inherit;text-decoration:none }
+.tcListCard:hover { border-color:rgba(64,221,205,.38) }
+.tcListTop { display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap }
+.tcBadge { display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;border:1px solid rgba(149,166,202,.28);color:#C9D6EA;background:rgba(149,166,202,.08) }
+.tcBadge.connected,.tcBadge.resolved { border-color:rgba(64,221,205,.4);color:#54E5D8;background:rgba(64,221,205,.12) }
+.tcBadge.warn,.tcBadge.pending,.tcBadge.investigating { border-color:rgba(243,200,118,.45);color:#F3C876;background:rgba(243,200,118,.12) }
+.tcBadge.open,.tcBadge.disconnected,.tcBadge.inconclusive { border-color:rgba(255,126,147,.45);color:#FF7E93;background:rgba(255,126,147,.12) }
+.tcActionRow,.tcChipRow,.tcTabRow { display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin-top:12px }
+.tcBtnPrimary { display:inline-flex;align-items:center;gap:6px;padding:9px 15px;border-radius:10px;border:1px solid rgba(64,221,205,.5);background:rgba(64,221,205,.16);color:#EFFFFD;font-weight:600;font-size:13px;cursor:pointer;text-decoration:none }
+.tcBtnPrimary:hover { background:rgba(64,221,205,.25) }
+.tcBtnSecondary { display:inline-flex;align-items:center;gap:6px;padding:8px 13px;border-radius:10px;border:1px solid rgba(149,166,202,.24);background:rgba(19,29,48,.6);color:#D5E0F2;font-size:13px;cursor:pointer;text-decoration:none }
+.tcBtnSecondary.active,.tcBtnSecondary:hover { border-color:rgba(64,221,205,.48);color:#54E5D8 }
+.tcFilterForm { display:flex;flex-wrap:wrap;gap:10px;align-items:center }
+.tcFilterForm input,.tcFilterForm select,.tcFormStack input,.tcFormStack select,.tcFormStack textarea { padding:8px 12px;border-radius:9px;border:1px solid rgba(149,166,202,.24);background:#0A101E;color:#F2F6FC;font:inherit;font-size:13px }
+.tcFormStack { display:flex;flex-direction:column;gap:10px }
+.tcFormStack label { display:flex;flex-direction:column;gap:5px;font-size:13px;color:#C8D4E8 }
+.tcFormStack label.tcCheckLabel { flex-direction:row;align-items:center;gap:8px }
+.tcTableWrap { overflow-x:auto }
+.tcTable { width:100%;border-collapse:collapse;font-size:13px }
+.tcTable th,.tcTable td { text-align:left;padding:10px 12px;border-bottom:1px solid rgba(149,166,202,.12) }
+.tcTable th { color:#A0ADC4;font-weight:600;font-size:11px;text-transform:uppercase;letter-spacing:.05em }
+.tcSubSection { margin-top:20px;padding-top:16px;border-top:1px solid rgba(149,166,202,.14) }
+.tcDemoRow { margin-top:12px }
+.tcWorkspace { display:flex;flex-direction:column;gap:18px }
+.tcSecretBox { margin-top:14px;padding:14px;border-radius:12px;border:1px solid rgba(243,200,118,.4);background:rgba(243,200,118,.07) }
+.tcSecretBox pre { margin:8px 0 0;padding:10px;border-radius:8px;background:#080C16;overflow-x:auto;font-size:12px }
+.tcCoverageBanner { padding:16px;border-left:3px solid #40DDCF }
+.tcCoverageBanner.degraded { border-left-color:#F3C876 }
+.tcCoverageMeta { display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:12px;margin-top:10px }
+.tcHintList { margin:10px 0 0;padding-left:18px;color:#C8D4E8;font-size:13px }
+.tcGovernanceGrid { display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:20px;margin-top:16px }
+

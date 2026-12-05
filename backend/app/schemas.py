@@ -262,6 +262,14 @@ class AgenticDiagnosis(BaseModel):
     explanation_graph: dict[str, Any]
 
 
+class TelemetryCoverage(BaseModel):
+    mode: Literal["complete", "degraded"]
+    available_sources: list[str] = Field(default_factory=list)
+    missing_sources: list[str] = Field(default_factory=list)
+    unassessed_hypotheses: list[str] = Field(default_factory=list)
+    onboarding_hints: list[str] = Field(default_factory=list)
+
+
 class InvestigationResult(BaseModel):
     incident_id: str
     agentic: AgenticDiagnosis | None = None
@@ -281,11 +289,13 @@ class InvestigationResult(BaseModel):
     trace_analyses: list[TraceAnalysis] = Field(default_factory=list)
     stateful_dependencies: list[StatefulDependencyAnalysis] = Field(default_factory=list)
     query_budget: dict[str, Any] = Field(default_factory=dict)
+    telemetry_coverage: TelemetryCoverage | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
 class CopilotQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=500)
+    locale: Literal["en", "pt-BR"] | None = None
 
 
 class CopilotAnswer(BaseModel):
@@ -425,3 +435,264 @@ class IncidentExport(BaseModel):
     evidence_integrity_ok: bool
     evidence_hashes: dict[str, str]
     investigation: InvestigationResult
+
+
+class TenantQuota(BaseModel):
+    tenant_id: str
+    plan_tier: str = "free"
+    max_clusters: int = Field(default=3, ge=1, le=10000)
+    max_investigations_per_month: int = Field(default=500, ge=1, le=10000000)
+    retention_days: int = Field(default=30, ge=1, le=3650)
+    audit_retention_days: int = Field(default=90, ge=1, le=3650)
+    llm_enabled_allowed: bool = True
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class UsageEvent(BaseModel):
+    id: str = Field(default_factory=lambda: f"usg-{uuid4().hex[:14]}")
+    tenant_id: str
+    metric: Literal[
+        "investigation.completed",
+        "webhook.accepted",
+        "cluster.active",
+        "llm.request",
+    ]
+    quantity: int = Field(default=1, ge=1)
+    cluster: str | None = None
+    detail: dict[str, Any] = Field(default_factory=dict)
+    occurred_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class TenantUsageSummary(BaseModel):
+    tenant_id: str
+    period_start: datetime
+    quota: TenantQuota
+    investigations_this_month: int
+    webhooks_this_month: int
+    llm_requests_this_month: int
+    quota_enforcement_enabled: bool
+
+
+WebhookSourceType = Literal["alertmanager", "pagerduty", "datadog", "grafana", "generic"]
+
+
+class WebhookEndpointCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    source_type: WebhookSourceType = "generic"
+    default_cluster: str = Field(default="unknown", min_length=1, max_length=255)
+    enabled: bool = True
+
+
+class WebhookEndpointPublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    source_type: WebhookSourceType
+    default_cluster: str
+    secret_fingerprint: str
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class WebhookEndpointCreated(WebhookEndpointPublic):
+    signing_secret: str
+
+
+class InvestigationFeedbackCreate(BaseModel):
+    verdict: Literal["accurate", "partially_accurate", "inaccurate"]
+    note: str = Field(default="", max_length=2000)
+
+
+class InvestigationFeedback(BaseModel):
+    id: str = Field(default_factory=lambda: f"fb-{uuid4().hex[:12]}")
+    incident_id: str
+    tenant_id: str
+    actor: str
+    verdict: Literal["accurate", "partially_accurate", "inaccurate"]
+    note: str = ""
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class TenantInfo(BaseModel):
+    id: str
+    slug: str
+    name: str
+    plan_tier: str = "free"
+    status: Literal["active", "suspended"] = "active"
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+class TenantUpdate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+
+
+class TenantMemberUpsert(BaseModel):
+    subject: str = Field(min_length=1, max_length=255)
+    email: str | None = Field(default=None, max_length=320)
+    roles: list[str] = Field(min_length=1)
+    allowed_clusters: list[str] = Field(default_factory=lambda: ["*"])
+
+
+class TenantMember(BaseModel):
+    id: str = Field(default_factory=lambda: f"mem-{uuid4().hex[:12]}")
+    tenant_id: str
+    subject: str
+    email: str | None = None
+    roles: list[str]
+    allowed_clusters: list[str]
+    created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+ClusterMode = Literal["agent", "direct"]
+ClusterTokenRole = Literal["investigator", "remediator"]
+
+
+class ClusterCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255, pattern=r"^[a-zA-Z0-9._-]+$")
+    mode: ClusterMode = "agent"
+    telemetry_config: dict[str, Any] = Field(default_factory=dict)
+
+
+class ClusterPublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    mode: ClusterMode
+    telemetry_config: dict[str, Any] = Field(default_factory=dict)
+    agent_status: Literal["pending", "connected", "disconnected"] = "pending"
+    agent_version: str | None = None
+    last_seen_at: datetime | None = None
+    created_at: datetime
+    updated_at: datetime
+
+
+class ClusterTokenCreate(BaseModel):
+    role: ClusterTokenRole = "investigator"
+    expires_in_days: int | None = Field(default=None, ge=1, le=3650)
+
+
+class ClusterTokenPublic(BaseModel):
+    id: str
+    cluster_id: str
+    tenant_id: str
+    role: ClusterTokenRole
+    token_prefix: str
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_used_at: datetime | None = None
+    created_by: str
+    created_at: datetime
+
+
+class ClusterTokenCreated(ClusterTokenPublic):
+    token: str
+    helm_install_command: str
+
+
+class ClusterEnrolled(BaseModel):
+    cluster: ClusterPublic
+    enrollment_token: ClusterTokenCreated
+
+
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    roles: list[str] = Field(default_factory=lambda: ["viewer"])
+    allowed_clusters: list[str] = Field(default_factory=lambda: ["*"])
+    expires_in_days: int | None = Field(default=90, ge=1, le=3650)
+
+
+class ApiKeyPublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    key_prefix: str
+    roles: list[str]
+    allowed_clusters: list[str]
+    expires_at: datetime | None = None
+    revoked_at: datetime | None = None
+    last_used_at: datetime | None = None
+    created_by: str
+    created_at: datetime
+
+
+class ApiKeyCreated(ApiKeyPublic):
+    api_key: str
+
+
+NotificationChannel = Literal["slack", "pagerduty", "webhook"]
+
+
+class NotificationRouteCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=120)
+    channel: NotificationChannel
+    cluster_pattern: str = Field(default="*", min_length=1, max_length=255)
+    min_severity: Literal["info", "warning", "error", "critical"] = "warning"
+    target: str = Field(min_length=4, max_length=2048)
+    enabled: bool = True
+
+
+class NotificationRoutePublic(BaseModel):
+    id: str
+    tenant_id: str
+    name: str
+    channel: NotificationChannel
+    cluster_pattern: str
+    min_severity: str
+    target_fingerprint: str
+    enabled: bool
+    created_at: datetime
+    updated_at: datetime
+
+
+class DoctorCheck(BaseModel):
+    name: str
+    category: Literal["persistence", "agent", "telemetry", "awareness"]
+    status: Literal["pass", "warn", "fail"]
+    detail: str
+    hint: str = ""
+    latency_ms: float | None = None
+
+
+class DoctorReport(BaseModel):
+    cluster: str
+    tenant_id: str
+    overall_status: Literal["healthy", "degraded", "unhealthy"]
+    persistence: str
+    cluster_mode: Literal["agent", "direct", "demo"]
+    agent_connected: bool
+    checks: list[DoctorCheck]
+    generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+TenantLlmMode = Literal["disabled", "managed", "byok"]
+
+
+class TenantLlmConfigUpdate(BaseModel):
+    mode: TenantLlmMode = "disabled"
+    base_url: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=255)
+    api_key: str | None = Field(default=None, max_length=2048)
+    redact_pii: bool = True
+    max_hypotheses: int = Field(default=4, ge=1, le=12)
+
+
+class TenantLlmConfigPublic(BaseModel):
+    tenant_id: str
+    mode: TenantLlmMode = "disabled"
+    base_url: str | None = None
+    model: str | None = None
+    has_api_key: bool = False
+    api_key_fingerprint: str | None = None
+    redact_pii: bool = True
+    max_hypotheses: int = 4
+    zero_llm_enforced: bool = True
+    updated_by: str = "system"
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+
+

@@ -1,3 +1,4 @@
+import IncidentNavigation from '../../components/IncidentNavigation';
 import {
   fetchAwarenessChanges,
   fetchAwarenessTopology,
@@ -73,18 +74,7 @@ export default async function AwarenessPage({ searchParams }: Props) {
 
     return (
       <main>
-        <header className="topbar">
-          <div className="brand">
-            <span className="brandMark">SRE</span>
-            <span>Awareness Explorer</span>
-          </div>
-          <div className="topActions">
-            <a className="demoLink" href="/showcase">PRODUTO</a>
-            <a className="demoLink" href="/">INVESTIGATOR</a>
-            <a className="demoLink" href="/ops">OPS</a>
-            <div className="readonly">READ ONLY · PERSISTENT GRAPH</div>
-          </div>
-        </header>
+        <IncidentNavigation />
 
         <section className="panel awarenessHero">
           <div>
