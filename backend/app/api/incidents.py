@@ -227,7 +227,12 @@ async def copilot(
         request.app, tenant_id=result.incident.tenant_id, actor=principal.subject,
         action="incident.copilot_questioned", incident_id=result.incident_id,
     )
-    return await answer_question(question.question, result, request.app.state.settings)
+    return await answer_question(
+        question.question,
+        result,
+        request.app.state.settings,
+        repo=request.app.state.repo,
+    )
 
 
 @router.get("/{incident_id}/audit")

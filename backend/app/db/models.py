@@ -412,3 +412,19 @@ class NotificationRouteRecord(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
 
 
+class TenantLlmConfigRecord(Base):
+    __tablename__ = "tenant_llm_configs"
+
+    tenant_id: Mapped[str] = mapped_column(String(255), primary_key=True)
+    mode: Mapped[str] = mapped_column(String(32), default="disabled")
+    base_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
+    model: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    api_key_fingerprint: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    api_key_stored: Mapped[str | None] = mapped_column(Text, nullable=True)
+    redact_pii: Mapped[int] = mapped_column(Integer, default=1)
+    max_hypotheses: Mapped[int] = mapped_column(Integer, default=4)
+    updated_by: Mapped[str] = mapped_column(String(255), default="system")
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+

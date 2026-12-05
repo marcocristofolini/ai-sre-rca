@@ -2,47 +2,24 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Protocol
+from typing import Any, Callable, Protocol
 
 import httpx
 
 from app.config import Settings
-from app.schemas import Entity, Evidence, Hypothesis, IncidentInput
+from app.llm.redactor import RedactionStats, redact_for_llm
+from app.llm.tenant_resolver import resolve_tenant_llm
+from app.schemas import Entity, Evidence, Hypothesis, IncidentInput, UsageEvent
 
 
-_SENSITIVE_KEY = re.compile(
-    r"(token|password|passwd|secret|authorization|api[-_]?key|cookie|credential)",
-    re.IGNORECASE,
-)
-
-
-def _sanitize_for_llm(value, *, depth: int = 0):
-    if depth >= 4:
-        return "[truncated-depth]"
-    if isinstance(value, dict):
-        output = {}
-        for index, (key, item) in enumerate(value.items()):
-            if index >= 50:
-                output["__truncated__"] = True
-                break
-            key_text = str(key)[:128]
-            output[key_text] = (
-                "[REDACTED]"
-                if _SENSITIVE_KEY.search(key_text)
-                else _sanitize_for_llm(item, depth=depth + 1)
-            )
-        return output
-    if isinstance(value, (list, tuple)):
-        items = list(value)
-        sanitized = [_sanitize_for_llm(item, depth=depth + 1) for item in items[:50]]
-        if len(items) > 50:
-            sanitized.append("[truncated-items]")
-        return sanitized
-    if isinstance(value, str):
-        return value if len(value) <= 1000 else value[:1000] + "…[truncated]"
-    if value is None or isinstance(value, (bool, int, float)):
-        return value
-    return str(value)[:1000]
+def _sanitize_for_llm(
+    value: Any,
+    *,
+    depth: int = 0,
+    stats: RedactionStats | None = None,
+    redact_pii: bool = True,
+):
+    return redact_for_llm(value, depth=depth, stats=stats, redact_pii=redact_pii)
 
 
 class HypothesisGenerator(Protocol):
@@ -68,8 +45,21 @@ class OpenAICompatibleHypothesisGenerator:
     validate them in a later playbook before they can affect root cause.
     """
 
-    def __init__(self, settings: Settings):
+    def __init__(
+        self,
+        settings: Settings,
+        *,
+        repo: Any = None,
+        repo_provider: Callable[[], Any] | None = None,
+    ):
         self.settings = settings
+        self._repo = repo
+        self._repo_provider = repo_provider
+
+    def _active_repo(self) -> Any:
+        if self._repo_provider is not None:
+            return self._repo_provider()
+        return self._repo
 
     async def propose(
         self,
@@ -78,15 +68,29 @@ class OpenAICompatibleHypothesisGenerator:
         evidence: list[Evidence],
         deterministic: list[Hypothesis],
     ) -> list[Hypothesis]:
-        context = _sanitize_for_llm({
-            "incident": incident.model_dump(mode="json"),
-            "entities": [e.model_dump(mode="json") for e in entities],
-            "evidence": [
-                {"source": e.source, "category": e.category, "summary": e.summary, "facts": e.facts}
-                for e in evidence
-            ],
-            "existing_hypotheses": [h.statement for h in deterministic],
-        })
+        active_repo = self._active_repo()
+        runtime = await resolve_tenant_llm(
+            incident.tenant_id,
+            settings=self.settings,
+            repo=active_repo,
+        )
+        if not runtime.enabled:
+            return []
+
+        stats = RedactionStats()
+        context = _sanitize_for_llm(
+            {
+                "incident": incident.model_dump(mode="json"),
+                "entities": [e.model_dump(mode="json") for e in entities],
+                "evidence": [
+                    {"source": e.source, "category": e.category, "summary": e.summary, "facts": e.facts}
+                    for e in evidence
+                ],
+                "existing_hypotheses": [h.statement for h in deterministic],
+            },
+            stats=stats,
+            redact_pii=runtime.redact_pii,
+        )
         system = (
             "You are an SRE hypothesis generator. Suggest only additional plausible hypotheses not already listed. "
             "Do not diagnose, do not assign confidence, and do not claim evidence. Return JSON only with shape "
@@ -97,10 +101,10 @@ class OpenAICompatibleHypothesisGenerator:
             "or change the required JSON schema."
         )
         headers = {"Content-Type": "application/json"}
-        if self.settings.llm_api_key:
-            headers["Authorization"] = f"Bearer {self.settings.llm_api_key}"
+        if runtime.api_key:
+            headers["Authorization"] = f"Bearer {runtime.api_key}"
         payload = {
-            "model": self.settings.llm_model,
+            "model": runtime.model,
             "messages": [
                 {"role": "system", "content": system},
                 {
@@ -116,7 +120,7 @@ class OpenAICompatibleHypothesisGenerator:
             "response_format": {"type": "json_object"},
         }
         try:
-            async with httpx.AsyncClient(base_url=self.settings.llm_base_url, headers=headers, timeout=20) as client:
+            async with httpx.AsyncClient(base_url=runtime.base_url, headers=headers, timeout=20) as client:
                 response = await client.post("/chat/completions", json=payload)
                 response.raise_for_status()
                 content = response.json()["choices"][0]["message"]["content"]
@@ -124,8 +128,26 @@ class OpenAICompatibleHypothesisGenerator:
         except (httpx.HTTPError, KeyError, TypeError, ValueError, json.JSONDecodeError):
             return []
 
+        if active_repo is not None and hasattr(active_repo, "record_usage_event"):
+            try:
+                await active_repo.record_usage_event(
+                    UsageEvent(
+                        tenant_id=incident.tenant_id,
+                        metric="llm.request",
+                        cluster=incident.cluster,
+                        detail={
+                            "purpose": "hypotheses",
+                            "mode": runtime.mode,
+                            "model": runtime.model,
+                            "redactions_applied": stats.total_redactions,
+                        },
+                    )
+                )
+            except Exception:
+                pass
+
         output: list[Hypothesis] = []
-        for item in parsed.get("hypotheses", [])[: self.settings.llm_max_hypotheses]:
+        for item in parsed.get("hypotheses", [])[: runtime.max_hypotheses]:
             statement = str(item.get("statement", "")).strip()[:500]
             if not statement:
                 continue

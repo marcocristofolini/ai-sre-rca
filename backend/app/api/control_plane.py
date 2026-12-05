@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 
 from app.auth import API_KEY_PREFIX, Principal, hash_token, require_role
 from app.core.secrets import encrypt_secret, secret_fingerprint
+from app.llm.tenant_resolver import validate_llm_base_url
 from app.operations import append_audit, get_effective_quota
 from app.schemas import (
     ApiKeyCreate,
@@ -22,6 +23,8 @@ from app.schemas import (
     NotificationRouteCreate,
     NotificationRoutePublic,
     TenantInfo,
+    TenantLlmConfigPublic,
+    TenantLlmConfigUpdate,
     TenantMember,
     TenantMemberUpsert,
     TenantUpdate,
@@ -540,3 +543,160 @@ async def delete_notification_route(
         detail={"route_id": route_id},
     )
     return Response(status_code=204)
+
+
+# --- Per-Tenant LLM Configuration (Zero-LLM / Managed / BYOK) ---
+
+
+def _llm_config_to_public(
+    tenant_id: str,
+    stored: dict | None,
+    *,
+    settings,
+    llm_enabled_allowed: bool,
+) -> TenantLlmConfigPublic:
+    if stored is None:
+        effective_mode = "managed" if (settings.llm_enabled and llm_enabled_allowed) else "disabled"
+        return TenantLlmConfigPublic(
+            tenant_id=tenant_id,
+            mode=effective_mode,
+            base_url=None,
+            model=settings.llm_model if effective_mode == "managed" else None,
+            has_api_key=False,
+            api_key_fingerprint=None,
+            redact_pii=True,
+            max_hypotheses=settings.llm_max_hypotheses,
+            zero_llm_enforced=effective_mode == "disabled",
+            updated_by="system",
+        )
+
+    mode = str(stored.get("mode", "disabled"))
+    base_url = stored.get("base_url") if mode == "byok" else None
+    model = stored.get("model")
+    zero_llm_enforced = (
+        (not llm_enabled_allowed)
+        or mode == "disabled"
+        or (mode == "managed" and not settings.llm_enabled)
+        or (mode == "byok" and (not base_url or not model))
+    )
+    return TenantLlmConfigPublic(
+        tenant_id=tenant_id,
+        mode=mode,  # type: ignore[arg-type]
+        base_url=base_url,
+        model=model,
+        has_api_key=bool(stored.get("api_key_stored")),
+        api_key_fingerprint=stored.get("api_key_fingerprint"),
+        redact_pii=bool(stored.get("redact_pii", True)),
+        max_hypotheses=int(stored.get("max_hypotheses", settings.llm_max_hypotheses)),
+        zero_llm_enforced=zero_llm_enforced,
+        updated_by=str(stored.get("updated_by", "system")),
+        updated_at=stored.get("updated_at") or datetime.now(timezone.utc),
+    )
+
+
+@router.get("/tenants/me/llm", response_model=TenantLlmConfigPublic)
+async def get_my_tenant_llm_config(
+    request: Request,
+    principal: Principal = Depends(require_role("viewer")),
+):
+    tenant_id = _require_concrete_tenant(principal)
+    quota = await get_effective_quota(request.app, tenant_id)
+    stored = await request.app.state.repo.get_tenant_llm_config(tenant_id)
+    return _llm_config_to_public(
+        tenant_id,
+        stored,
+        settings=request.app.state.settings,
+        llm_enabled_allowed=quota.llm_enabled_allowed,
+    )
+
+
+@router.put("/tenants/me/llm", response_model=TenantLlmConfigPublic)
+async def update_my_tenant_llm_config(
+    payload: TenantLlmConfigUpdate,
+    request: Request,
+    principal: Principal = Depends(require_role("admin")),
+):
+    tenant_id = _require_concrete_tenant(principal)
+    settings = request.app.state.settings
+    quota = await get_effective_quota(request.app, tenant_id)
+    if payload.mode != "disabled" and not quota.llm_enabled_allowed:
+        raise HTTPException(
+            status_code=403,
+            detail="LLM features are not enabled on this tenant's plan",
+        )
+
+    existing = await request.app.state.repo.get_tenant_llm_config(tenant_id)
+    base_url: str | None = None
+    model: str | None = None
+    api_key_stored: str | None = None
+    api_key_fingerprint: str | None = None
+
+    if payload.mode == "byok":
+        candidate_url = (
+            payload.base_url
+            if payload.base_url is not None
+            else (existing.get("base_url") if existing and existing.get("mode") == "byok" else None)
+        )
+        if not candidate_url or not candidate_url.strip():
+            raise HTTPException(status_code=422, detail="base_url is required for BYOK mode")
+        try:
+            base_url = validate_llm_base_url(candidate_url)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+        candidate_model = (
+            payload.model
+            if payload.model is not None
+            else (existing.get("model") if existing and existing.get("mode") == "byok" else None)
+        )
+        if not candidate_model or not candidate_model.strip():
+            raise HTTPException(status_code=422, detail="model is required for BYOK mode")
+        model = candidate_model.strip()
+
+        if payload.api_key is not None:
+            raw_key = payload.api_key.strip()
+            if raw_key:
+                api_key_stored = encrypt_secret(raw_key, settings.control_plane_encryption_key)
+                api_key_fingerprint = secret_fingerprint(raw_key)
+            else:
+                api_key_stored = None
+                api_key_fingerprint = None
+        elif existing and existing.get("mode") == "byok":
+            api_key_stored = existing.get("api_key_stored")
+            api_key_fingerprint = existing.get("api_key_fingerprint")
+    elif payload.mode == "managed":
+        model = payload.model.strip() if payload.model and payload.model.strip() else None
+
+    saved = await request.app.state.repo.upsert_tenant_llm_config(
+        {
+            "tenant_id": tenant_id,
+            "mode": payload.mode,
+            "base_url": base_url,
+            "model": model,
+            "api_key_stored": api_key_stored,
+            "api_key_fingerprint": api_key_fingerprint,
+            "redact_pii": payload.redact_pii,
+            "max_hypotheses": payload.max_hypotheses,
+            "updated_by": principal.subject,
+        }
+    )
+    await append_audit(
+        request.app,
+        tenant_id=tenant_id,
+        actor=principal.subject,
+        action="tenant.llm_config_updated",
+        detail={
+            "mode": saved["mode"],
+            "model": saved.get("model"),
+            "redact_pii": bool(saved.get("redact_pii", True)),
+            "max_hypotheses": int(saved.get("max_hypotheses", settings.llm_max_hypotheses)),
+            "has_api_key": bool(saved.get("api_key_stored")),
+        },
+    )
+    return _llm_config_to_public(
+        tenant_id,
+        saved,
+        settings=settings,
+        llm_enabled_allowed=quota.llm_enabled_allowed,
+    )
+

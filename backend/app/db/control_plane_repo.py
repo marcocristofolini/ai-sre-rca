@@ -11,6 +11,7 @@ from app.db.models import (
     ClusterRecord,
     ClusterTokenRecord,
     NotificationRouteRecord,
+    TenantLlmConfigRecord,
     TenantMembershipRecord,
     TenantRecord,
 )
@@ -33,6 +34,7 @@ class MemoryControlPlaneMixin:
         self._cluster_tokens: dict[str, dict[str, Any]] = {}
         self._api_keys: dict[str, dict[str, Any]] = {}
         self._notification_routes: dict[str, dict[str, Any]] = {}
+        self._llm_configs: dict[str, dict[str, Any]] = {}
 
     async def get_or_create_tenant(self, tenant_id: str, *, default_name: str | None = None) -> TenantInfo:
         existing = self._tenants.get(tenant_id)
@@ -262,6 +264,16 @@ class MemoryControlPlaneMixin:
             return False
         self._notification_routes.pop(route_id, None)
         return True
+
+    async def get_tenant_llm_config(self, tenant_id: str) -> dict[str, Any] | None:
+        found = self._llm_configs.get(tenant_id)
+        return dict(found) if found is not None else None
+
+    async def upsert_tenant_llm_config(self, record: dict[str, Any]) -> dict[str, Any]:
+        stored = dict(record)
+        stored["updated_at"] = datetime.now(timezone.utc)
+        self._llm_configs[stored["tenant_id"]] = stored
+        return dict(stored)
 
 
 class SQLControlPlaneMixin:
@@ -751,3 +763,56 @@ class SQLControlPlaneMixin:
             res = await session.execute(stmt)
             await session.commit()
         return bool(res.rowcount)
+
+    @staticmethod
+    def _llm_row_to_dict(row: TenantLlmConfigRecord) -> dict[str, Any]:
+        return {
+            "tenant_id": row.tenant_id,
+            "mode": row.mode,
+            "base_url": row.base_url,
+            "model": row.model,
+            "api_key_fingerprint": row.api_key_fingerprint,
+            "api_key_stored": row.api_key_stored,
+            "redact_pii": bool(row.redact_pii),
+            "max_hypotheses": row.max_hypotheses,
+            "updated_by": row.updated_by,
+            "updated_at": row.updated_at,
+        }
+
+    async def get_tenant_llm_config(self, tenant_id: str) -> dict[str, Any] | None:
+        async with self.sessions() as session:
+            row = await session.get(TenantLlmConfigRecord, tenant_id)
+        return self._llm_row_to_dict(row) if row is not None else None
+
+    async def upsert_tenant_llm_config(self, record: dict[str, Any]) -> dict[str, Any]:
+        now = datetime.now(timezone.utc)
+        stmt = insert(TenantLlmConfigRecord).values(
+            tenant_id=record["tenant_id"],
+            mode=record["mode"],
+            base_url=record.get("base_url"),
+            model=record.get("model"),
+            api_key_fingerprint=record.get("api_key_fingerprint"),
+            api_key_stored=record.get("api_key_stored"),
+            redact_pii=1 if record.get("redact_pii", True) else 0,
+            max_hypotheses=int(record.get("max_hypotheses", 4)),
+            updated_by=record.get("updated_by", "system"),
+            updated_at=now,
+        ).on_conflict_do_update(
+            index_elements=[TenantLlmConfigRecord.tenant_id],
+            set_={
+                "mode": record["mode"],
+                "base_url": record.get("base_url"),
+                "model": record.get("model"),
+                "api_key_fingerprint": record.get("api_key_fingerprint"),
+                "api_key_stored": record.get("api_key_stored"),
+                "redact_pii": 1 if record.get("redact_pii", True) else 0,
+                "max_hypotheses": int(record.get("max_hypotheses", 4)),
+                "updated_by": record.get("updated_by", "system"),
+                "updated_at": now,
+            },
+        )
+        async with self.sessions() as session:
+            await session.execute(stmt)
+            await session.commit()
+            row = await session.get(TenantLlmConfigRecord, record["tenant_id"])
+        return self._llm_row_to_dict(row)
