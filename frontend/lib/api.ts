@@ -183,12 +183,18 @@ export async function forwardedAuthHeaders(): Promise<Record<string, string>> {
     incoming.get(proxyHeader) ??
     incoming.get('x-forwarded-access-token');
 
-  if (!proxiedToken) return {};
-  return {
-    Authorization: proxiedToken.toLowerCase().startsWith('bearer ')
-      ? proxiedToken
-      : `Bearer ${proxiedToken}`,
-  };
+  if (proxiedToken) {
+    return {
+      Authorization: proxiedToken.toLowerCase().startsWith('bearer ')
+        ? proxiedToken
+        : `Bearer ${proxiedToken}`,
+    };
+  }
+
+  const { getSessionAccessToken } = await import('./auth');
+  const sessionToken = await getSessionAccessToken();
+  if (!sessionToken) return {};
+  return { Authorization: `Bearer ${sessionToken}` };
 }
 
 export class IncidentFetchError extends Error {

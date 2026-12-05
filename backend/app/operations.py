@@ -158,7 +158,15 @@ async def persist_investigation(
 
     outcomes: list[dict[str, str]] = []
     if notify:
-        outcomes = await app.state.notifications.send_incident(result)
+        routes = None
+        if hasattr(app.state.repo, "list_notification_routes"):
+            tenant_routes = await app.state.repo.list_notification_routes(
+                result.incident.tenant_id,
+                enabled_only=True,
+            )
+            if tenant_routes:
+                routes = tenant_routes
+        outcomes = await app.state.notifications.send_incident(result, routes=routes)
         for outcome in outcomes:
             await append_audit(
                 app,
