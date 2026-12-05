@@ -43,19 +43,34 @@ from app.db.models import (
     AwarenessObservationRecord,
     AwarenessRelationshipRecord,
     Base,
+    InvestigationFeedbackRecord,
     InvestigationRecord,
     OrchestrationJobRecord,
     OrchestrationProgressEventRecord,
-    OrchestrationJobRecord,
     RemediationPlanRecord,
+    TenantQuotaRecord,
+    UsageEventRecord,
+    WebhookEndpointRecord,
 )
 from app.memory.embedding import cosine_similarity, hash_embedding
 from app.core.alert_grouping import merge_alert_notification, select_group
-from app.schemas import AlertOccurrence, AuditEvent, IncidentInput, IncidentSummary, InvestigationResult, RemediationPlan, SimilarIncident
+from app.schemas import (
+    AlertOccurrence,
+    AuditEvent,
+    IncidentInput,
+    IncidentSummary,
+    InvestigationFeedback,
+    InvestigationResult,
+    RemediationPlan,
+    SimilarIncident,
+    TenantQuota,
+    UsageEvent,
+)
 
 
 class InvestigationRepository(Protocol):
     async def initialize(self) -> None: ...
+    async def ping(self) -> bool: ...
     async def save(self, result: InvestigationResult) -> None: ...
     async def get(self, incident_id: str, tenant_id: str | None = None) -> InvestigationResult | None: ...
     async def list_incidents(
@@ -161,6 +176,24 @@ class InvestigationRepository(Protocol):
         audit_days: int,
         tenant_id: str | None = None,
     ) -> dict[str, int]: ...
+    async def get_tenant_quota(
+        self,
+        tenant_id: str,
+        *,
+        default_max_clusters: int = 3,
+        default_max_investigations_per_month: int = 500,
+        default_retention_days: int = 30,
+        default_audit_retention_days: int = 90,
+    ) -> TenantQuota: ...
+    async def upsert_tenant_quota(self, quota: TenantQuota) -> TenantQuota: ...
+    async def record_usage_event(self, event: UsageEvent) -> None: ...
+    async def get_usage_count(self, tenant_id: str, metric: str, since: datetime) -> int: ...
+    async def create_webhook_endpoint(self, endpoint: dict) -> dict: ...
+    async def get_webhook_endpoint(self, endpoint_id: str) -> dict | None: ...
+    async def list_webhook_endpoints(self, tenant_id: str) -> list[dict]: ...
+    async def delete_webhook_endpoint(self, endpoint_id: str, tenant_id: str) -> bool: ...
+    async def upsert_investigation_feedback(self, feedback: InvestigationFeedback) -> InvestigationFeedback: ...
+    async def list_investigation_feedback(self, incident_id: str, tenant_id: str) -> list[InvestigationFeedback]: ...
     async def close(self) -> None: ...
     async def create_orchestration_job(self, job: dict, max_queued: int = 1000) -> tuple[dict, bool]: ...
     async def get_orchestration_job(self, job_id: str, tenant_id: str | None = None) -> dict | None: ...
@@ -256,9 +289,16 @@ class MemoryRepository:
         self._orchestration_jobs: dict[str, dict] = {}
         self._orchestration_events: dict[str, list[dict]] = {}
         self._orchestration_lock = asyncio.Lock()
+        self._quotas: dict[str, TenantQuota] = {}
+        self._usage_events: list[UsageEvent] = []
+        self._webhook_endpoints: dict[str, dict] = {}
+        self._feedback: dict[tuple[str, str, str], InvestigationFeedback] = {}
 
     async def initialize(self) -> None:
         return None
+
+    async def ping(self) -> bool:
+        return True
 
     async def create_orchestration_job(self, job: dict, max_queued: int = 1000) -> tuple[dict, bool]:
         async with self._orchestration_lock:
@@ -1181,6 +1221,86 @@ class MemoryRepository:
             "incidents": len(stale_incidents),
             "audit_events": deleted_audit,
         }
+
+    async def get_tenant_quota(
+        self,
+        tenant_id: str,
+        *,
+        default_max_clusters: int = 3,
+        default_max_investigations_per_month: int = 500,
+        default_retention_days: int = 30,
+        default_audit_retention_days: int = 90,
+    ) -> TenantQuota:
+        existing = self._quotas.get(tenant_id)
+        if existing is not None:
+            return existing.model_copy(deep=True)
+        return TenantQuota(
+            tenant_id=tenant_id,
+            max_clusters=default_max_clusters,
+            max_investigations_per_month=default_max_investigations_per_month,
+            retention_days=default_retention_days,
+            audit_retention_days=default_audit_retention_days,
+        )
+
+    async def upsert_tenant_quota(self, quota: TenantQuota) -> TenantQuota:
+        stored = quota.model_copy(update={"updated_at": datetime.now(timezone.utc)})
+        self._quotas[quota.tenant_id] = stored
+        return stored.model_copy(deep=True)
+
+    async def record_usage_event(self, event: UsageEvent) -> None:
+        self._usage_events.append(event.model_copy(deep=True))
+
+    async def get_usage_count(self, tenant_id: str, metric: str, since: datetime) -> int:
+        return sum(
+            ev.quantity
+            for ev in self._usage_events
+            if ev.tenant_id == tenant_id and ev.metric == metric and ev.occurred_at >= since
+        )
+
+    async def create_webhook_endpoint(self, endpoint: dict) -> dict:
+        stored = dict(endpoint)
+        self._webhook_endpoints[stored["id"]] = stored
+        return dict(stored)
+
+    async def get_webhook_endpoint(self, endpoint_id: str) -> dict | None:
+        found = self._webhook_endpoints.get(endpoint_id)
+        return dict(found) if found is not None else None
+
+    async def list_webhook_endpoints(self, tenant_id: str) -> list[dict]:
+        items = [
+            dict(item)
+            for item in self._webhook_endpoints.values()
+            if item["tenant_id"] == tenant_id
+        ]
+        return sorted(items, key=lambda item: item["created_at"], reverse=True)
+
+    async def delete_webhook_endpoint(self, endpoint_id: str, tenant_id: str) -> bool:
+        existing = self._webhook_endpoints.get(endpoint_id)
+        if existing is None or existing["tenant_id"] != tenant_id:
+            return False
+        self._webhook_endpoints.pop(endpoint_id, None)
+        return True
+
+    async def upsert_investigation_feedback(self, feedback: InvestigationFeedback) -> InvestigationFeedback:
+        key = (feedback.incident_id, feedback.tenant_id, feedback.actor)
+        now = datetime.now(timezone.utc)
+        existing = self._feedback.get(key)
+        if existing is not None:
+            stored = existing.model_copy(
+                update={"verdict": feedback.verdict, "note": feedback.note, "updated_at": now}
+            )
+        else:
+            stored = feedback.model_copy(update={"created_at": now, "updated_at": now})
+        self._feedback[key] = stored
+        return stored.model_copy(deep=True)
+
+    async def list_investigation_feedback(self, incident_id: str, tenant_id: str) -> list[InvestigationFeedback]:
+        items = [
+            item.model_copy(deep=True)
+            for item in self._feedback.values()
+            if item.incident_id == incident_id and item.tenant_id == tenant_id
+        ]
+        return sorted(items, key=lambda item: item.updated_at, reverse=True)
 
     async def close(self) -> None:
         return None
@@ -2876,6 +2996,220 @@ class SQLRepository:
             "incidents": int(incidents_result.rowcount or 0),
             "audit_events": int(audit_result.rowcount or 0),
         }
+
+    async def ping(self) -> bool:
+        try:
+            async with self.engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+            return True
+        except Exception:
+            return False
+
+    async def get_tenant_quota(
+        self,
+        tenant_id: str,
+        *,
+        default_max_clusters: int = 3,
+        default_max_investigations_per_month: int = 500,
+        default_retention_days: int = 30,
+        default_audit_retention_days: int = 90,
+    ) -> TenantQuota:
+        async with self.sessions() as session:
+            row = await session.get(TenantQuotaRecord, tenant_id)
+        if row is None:
+            return TenantQuota(
+                tenant_id=tenant_id,
+                max_clusters=default_max_clusters,
+                max_investigations_per_month=default_max_investigations_per_month,
+                retention_days=default_retention_days,
+                audit_retention_days=default_audit_retention_days,
+            )
+        return TenantQuota(
+            tenant_id=row.tenant_id,
+            plan_tier=row.plan_tier,
+            max_clusters=row.max_clusters,
+            max_investigations_per_month=row.max_investigations_per_month,
+            retention_days=row.retention_days,
+            audit_retention_days=row.audit_retention_days,
+            llm_enabled_allowed=bool(row.llm_enabled_allowed),
+            updated_at=row.updated_at,
+        )
+
+    async def upsert_tenant_quota(self, quota: TenantQuota) -> TenantQuota:
+        now = datetime.now(timezone.utc)
+        stmt = insert(TenantQuotaRecord).values(
+            tenant_id=quota.tenant_id,
+            plan_tier=quota.plan_tier,
+            max_clusters=quota.max_clusters,
+            max_investigations_per_month=quota.max_investigations_per_month,
+            retention_days=quota.retention_days,
+            audit_retention_days=quota.audit_retention_days,
+            llm_enabled_allowed=1 if quota.llm_enabled_allowed else 0,
+            updated_at=now,
+        ).on_conflict_do_update(
+            index_elements=[TenantQuotaRecord.tenant_id],
+            set_={
+                "plan_tier": quota.plan_tier,
+                "max_clusters": quota.max_clusters,
+                "max_investigations_per_month": quota.max_investigations_per_month,
+                "retention_days": quota.retention_days,
+                "audit_retention_days": quota.audit_retention_days,
+                "llm_enabled_allowed": 1 if quota.llm_enabled_allowed else 0,
+                "updated_at": now,
+            },
+        )
+        async with self.sessions() as session:
+            await session.execute(stmt)
+            await session.commit()
+        return quota.model_copy(update={"updated_at": now})
+
+    async def record_usage_event(self, event: UsageEvent) -> None:
+        async with self.sessions() as session:
+            session.add(
+                UsageEventRecord(
+                    id=event.id,
+                    tenant_id=event.tenant_id,
+                    metric=event.metric,
+                    quantity=event.quantity,
+                    cluster=event.cluster,
+                    detail=event.detail,
+                    occurred_at=event.occurred_at,
+                )
+            )
+            await session.commit()
+
+    async def get_usage_count(self, tenant_id: str, metric: str, since: datetime) -> int:
+        stmt = select(func.coalesce(func.sum(UsageEventRecord.quantity), 0)).where(
+            UsageEventRecord.tenant_id == tenant_id,
+            UsageEventRecord.metric == metric,
+            UsageEventRecord.occurred_at >= since,
+        )
+        async with self.sessions() as session:
+            total = await session.scalar(stmt)
+        return int(total or 0)
+
+    @staticmethod
+    def _webhook_row_to_dict(row: WebhookEndpointRecord) -> dict:
+        return {
+            "id": row.id,
+            "tenant_id": row.tenant_id,
+            "name": row.name,
+            "source_type": row.source_type,
+            "default_cluster": row.default_cluster,
+            "secret_fingerprint": row.secret_fingerprint,
+            "signing_secret_stored": row.signing_secret_stored,
+            "enabled": bool(row.enabled),
+            "created_at": row.created_at,
+            "updated_at": row.updated_at,
+        }
+
+    async def create_webhook_endpoint(self, endpoint: dict) -> dict:
+        row = WebhookEndpointRecord(
+            id=endpoint["id"],
+            tenant_id=endpoint["tenant_id"],
+            name=endpoint["name"],
+            source_type=endpoint["source_type"],
+            default_cluster=endpoint["default_cluster"],
+            secret_fingerprint=endpoint["secret_fingerprint"],
+            signing_secret_stored=endpoint["signing_secret_stored"],
+            enabled=1 if endpoint.get("enabled", True) else 0,
+            created_at=endpoint["created_at"],
+            updated_at=endpoint["updated_at"],
+        )
+        async with self.sessions() as session:
+            session.add(row)
+            await session.commit()
+        return self._webhook_row_to_dict(row)
+
+    async def get_webhook_endpoint(self, endpoint_id: str) -> dict | None:
+        async with self.sessions() as session:
+            row = await session.get(WebhookEndpointRecord, endpoint_id)
+        return self._webhook_row_to_dict(row) if row is not None else None
+
+    async def list_webhook_endpoints(self, tenant_id: str) -> list[dict]:
+        stmt = (
+            select(WebhookEndpointRecord)
+            .where(WebhookEndpointRecord.tenant_id == tenant_id)
+            .order_by(WebhookEndpointRecord.created_at.desc())
+        )
+        async with self.sessions() as session:
+            rows = (await session.scalars(stmt)).all()
+        return [self._webhook_row_to_dict(row) for row in rows]
+
+    async def delete_webhook_endpoint(self, endpoint_id: str, tenant_id: str) -> bool:
+        stmt = delete(WebhookEndpointRecord).where(
+            WebhookEndpointRecord.id == endpoint_id,
+            WebhookEndpointRecord.tenant_id == tenant_id,
+        )
+        async with self.sessions() as session:
+            result = await session.execute(stmt)
+            await session.commit()
+        return bool(result.rowcount)
+
+    async def upsert_investigation_feedback(self, feedback: InvestigationFeedback) -> InvestigationFeedback:
+        now = datetime.now(timezone.utc)
+        stmt = insert(InvestigationFeedbackRecord).values(
+            id=feedback.id,
+            incident_id=feedback.incident_id,
+            tenant_id=feedback.tenant_id,
+            actor=feedback.actor,
+            verdict=feedback.verdict,
+            note=feedback.note,
+            created_at=now,
+            updated_at=now,
+        ).on_conflict_do_update(
+            constraint="uq_investigation_feedback_actor",
+            set_={
+                "verdict": feedback.verdict,
+                "note": feedback.note,
+                "updated_at": now,
+            },
+        )
+        async with self.sessions() as session:
+            await session.execute(stmt)
+            await session.commit()
+            row = await session.scalar(
+                select(InvestigationFeedbackRecord).where(
+                    InvestigationFeedbackRecord.incident_id == feedback.incident_id,
+                    InvestigationFeedbackRecord.tenant_id == feedback.tenant_id,
+                    InvestigationFeedbackRecord.actor == feedback.actor,
+                )
+            )
+        return InvestigationFeedback(
+            id=row.id,
+            incident_id=row.incident_id,
+            tenant_id=row.tenant_id,
+            actor=row.actor,
+            verdict=row.verdict,
+            note=row.note,
+            created_at=row.created_at,
+            updated_at=row.updated_at,
+        )
+
+    async def list_investigation_feedback(self, incident_id: str, tenant_id: str) -> list[InvestigationFeedback]:
+        stmt = (
+            select(InvestigationFeedbackRecord)
+            .where(
+                InvestigationFeedbackRecord.incident_id == incident_id,
+                InvestigationFeedbackRecord.tenant_id == tenant_id,
+            )
+            .order_by(InvestigationFeedbackRecord.updated_at.desc())
+        )
+        async with self.sessions() as session:
+            rows = (await session.scalars(stmt)).all()
+        return [
+            InvestigationFeedback(
+                id=row.id,
+                incident_id=row.incident_id,
+                tenant_id=row.tenant_id,
+                actor=row.actor,
+                verdict=row.verdict,
+                note=row.note,
+                created_at=row.created_at,
+                updated_at=row.updated_at,
+            )
+            for row in rows
+        ]
 
     async def close(self) -> None:
         await self.engine.dispose()

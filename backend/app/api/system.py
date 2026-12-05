@@ -1,9 +1,16 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, HTTPException, Request
 
 from app.auth import Principal, authorize_cluster, require_role
-from app.schemas import AuditEvent, CapabilityReport, SourceCapability
+from app.operations import get_effective_quota, month_start_utc
+from app.schemas import (
+    AuditEvent,
+    CapabilityReport,
+    SourceCapability,
+    TenantQuota,
+    TenantUsageSummary,
+)
 
 router = APIRouter(prefix="/api/v1/system", tags=["system"])
 
@@ -23,6 +30,57 @@ async def me(
         "agentic_execution_enabled": request.app.state.settings.agentic_planner_enabled and request.app.state.settings.agentic_execution_enabled,
         "demo_mode": request.app.state.settings.demo_mode,
     }
+
+
+@router.get("/usage", response_model=TenantUsageSummary)
+async def usage_summary(
+    request: Request,
+    principal: Principal = Depends(require_role("viewer")),
+):
+    if principal.tenant_id == "*":
+        raise HTTPException(status_code=400, detail="usage summary requires an explicit tenant")
+    period_start = month_start_utc()
+    quota = await get_effective_quota(request.app, principal.tenant_id)
+    repo = request.app.state.repo
+    inv_count = await repo.get_usage_count(principal.tenant_id, "investigation.completed", period_start)
+    wh_count = await repo.get_usage_count(principal.tenant_id, "webhook.accepted", period_start)
+    llm_count = await repo.get_usage_count(principal.tenant_id, "llm.request", period_start)
+    return TenantUsageSummary(
+        tenant_id=principal.tenant_id,
+        period_start=period_start,
+        quota=quota,
+        investigations_this_month=inv_count,
+        webhooks_this_month=wh_count,
+        llm_requests_this_month=llm_count,
+        quota_enforcement_enabled=request.app.state.settings.quota_enforcement_enabled,
+    )
+
+
+@router.put("/quota", response_model=TenantQuota)
+async def update_quota(
+    payload: TenantQuota,
+    request: Request,
+    principal: Principal = Depends(require_role("admin")),
+):
+    target_tenant = payload.tenant_id if principal.tenant_id == "*" else principal.tenant_id
+    if target_tenant == "*":
+        raise HTTPException(status_code=422, detail="a concrete tenant_id is required")
+    scoped = payload.model_copy(update={"tenant_id": target_tenant})
+    saved = await request.app.state.repo.upsert_tenant_quota(scoped)
+    await request.app.state.repo.append_audit(
+        AuditEvent(
+            tenant_id=target_tenant,
+            actor=principal.subject,
+            action="quota.updated",
+            detail={
+                "plan_tier": saved.plan_tier,
+                "max_clusters": saved.max_clusters,
+                "max_investigations_per_month": saved.max_investigations_per_month,
+                "retention_days": saved.retention_days,
+            },
+        )
+    )
+    return saved
 
 
 @router.get("/capabilities", response_model=CapabilityReport)

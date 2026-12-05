@@ -12,7 +12,7 @@ from app.auth import (
 from app.core.engine import InvestigationEngine
 from app.core.integrity import verify_evidence_hash
 from app.integrations.demo import StatefulDemoTools, TraceDemoTools
-from app.operations import append_audit, persist_investigation
+from app.operations import append_audit, enforce_investigation_quota, persist_investigation
 from app.schemas import CopilotAnswer, CopilotQuestion, IncidentExport, IncidentInput, IncidentList, InvestigationResult
 from app.llm.copilot import answer_question
 
@@ -156,6 +156,7 @@ async def investigate(
 ):
     incident = _tenant_incident(incident, principal)
     authorize_cluster(principal, incident.cluster)
+    await enforce_investigation_quota(request.app, incident.tenant_id)
     await append_audit(
         request.app,
         tenant_id=principal.tenant_id,
