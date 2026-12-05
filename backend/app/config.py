@@ -9,7 +9,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
-    app_name: str = "AI SRE RCA"
+    app_name: str = "Tracecroft AI"
     demo_mode: bool = True
     log_level: str = "INFO"
     log_json: bool = False

@@ -227,11 +227,17 @@ async def copilot(
         request.app, tenant_id=result.incident.tenant_id, actor=principal.subject,
         action="incident.copilot_questioned", incident_id=result.incident_id,
     )
+    locale = question.locale
+    if locale is None:
+        accept_lang = request.headers.get("accept-language", "").lower()
+        if accept_lang.startswith("pt"):
+            locale = "pt-BR"
     return await answer_question(
         question.question,
         result,
         request.app.state.settings,
         repo=request.app.state.repo,
+        locale=locale,
     )
 
 

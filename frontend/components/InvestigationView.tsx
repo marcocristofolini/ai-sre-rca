@@ -1,21 +1,30 @@
 import type { Investigation } from '../lib/api';
+import { getDictionary, type Locale } from '../lib/i18n';
 import IncidentGraph from './IncidentGraph';
 import AgenticExecution from './AgenticExecution';
 import OrchestrationProgress from './OrchestrationProgress';
+import LocaleSwitcher from './LocaleSwitcher';
+import InvestigationAuditExportFeedback from './InvestigationAuditExportFeedback';
 
 type Evidence = Investigation['evidence'][number];
 type StatefulSignal = Investigation['stateful_dependencies'][number]['signals'][number];
 
-const statusLabel: Record<string, string> = {
+const statusLabelPt: Record<string, string> = {
   confirmed: 'Confirmada', ruled_out: 'Descartada', testing: 'Em análise',
   proposed: 'Proposta', inconclusive: 'Inconclusiva',
 };
-const decisionLabel: Record<string, string> = { selected: 'Selecionada como causa raiz', supported: 'Sustentada pelas evidências', testing: 'Em análise', ruled_out: 'Descartada', inconclusive: 'Inconclusiva', blocked_by_precedence: 'Bloqueada por precedência', blocked_by_incomplete_context: 'Bloqueada por contexto incompleto', invalid_evidence: 'Evidência inválida' };
-const strengthLabel: Record<string, string> = { strong: 'Forte', medium: 'Moderada', weak: 'Fraca' };
+const statusLabelEn: Record<string, string> = {
+  confirmed: 'Confirmed', ruled_out: 'Ruled out', testing: 'Testing',
+  proposed: 'Proposed', inconclusive: 'Inconclusive',
+};
+const decisionLabelPt: Record<string, string> = { selected: 'Selecionada como causa raiz', supported: 'Sustentada pelas evidências', testing: 'Em análise', ruled_out: 'Descartada', inconclusive: 'Inconclusiva', blocked_by_precedence: 'Bloqueada por precedência', blocked_by_incomplete_context: 'Bloqueada por contexto incompleto', invalid_evidence: 'Evidência inválida' };
+const decisionLabelEn: Record<string, string> = { selected: 'Selected as root cause', supported: 'Supported by evidence', testing: 'Testing', ruled_out: 'Ruled out', inconclusive: 'Inconclusive', blocked_by_precedence: 'Blocked by precedence', blocked_by_incomplete_context: 'Blocked by incomplete context', invalid_evidence: 'Invalid evidence' };
+const strengthLabelPt: Record<string, string> = { strong: 'Forte', medium: 'Moderada', weak: 'Fraca' };
+const strengthLabelEn: Record<string, string> = { strong: 'Strong', medium: 'Medium', weak: 'Weak' };
 const statusSymbol: Record<string, string> = { confirmed: '✓', ruled_out: '×', testing: '…', proposed: '?', inconclusive: '?' };
 
 function dateLabel(value?: string): string {
-  if (!value || !Number.isFinite(Date.parse(value))) return 'Não informado';
+  if (!value || !Number.isFinite(Date.parse(value))) return 'n/a';
   const date = new Date(value);
   const pad = (part: number) => String(part).padStart(2, '0');
   return `${pad(date.getUTCDate())}/${pad(date.getUTCMonth() + 1)}/${String(date.getUTCFullYear()).slice(-2)}, ${pad(date.getUTCHours())}:${pad(date.getUTCMinutes())}:${pad(date.getUTCSeconds())} UTC`;
@@ -32,27 +41,30 @@ function formatSignalValue(signal: StatefulSignal): string {
   return `${Number.isInteger(signal.value) ? signal.value.toFixed(0) : signal.value.toFixed(2)}${signal.unit ? ` ${signal.unit}` : ''}`;
 }
 
-function EvidenceDetail({ item }: { item: Evidence }) {
+function EvidenceDetail({ item, locale = 'en' }: { item: Evidence; locale?: Locale }) {
+  const pt = locale === 'pt-BR';
+  const strength = pt ? strengthLabelPt : strengthLabelEn;
   return (
     <details className="diagnosisEvidenceDetail">
-      <summary>Consultar fatos e consulta de origem</summary>
+      <summary>{pt ? 'Consultar fatos e consulta de origem' : 'Inspect facts & source query'}</summary>
       <dl className="evidenceProvenance">
         <div><dt>ID</dt><dd>{item.id}</dd></div>
-        <div><dt>Observada em</dt><dd>{dateLabel(item.observed_at)}</dd></div>
-        <div><dt>Força</dt><dd>{strengthLabel[item.strength] ?? item.strength}</dd></div>
-        {item.raw_reference && <div><dt>Referência</dt><dd>{item.raw_reference}</dd></div>}
-        {item.integrity_sha256 && <div><dt>SHA-256 registrado</dt><dd><code>{item.integrity_sha256}</code></dd></div>}
+        <div><dt>{pt ? 'Observada em' : 'Observed at'}</dt><dd>{dateLabel(item.observed_at)}</dd></div>
+        <div><dt>{pt ? 'Força' : 'Strength'}</dt><dd>{strength[item.strength] ?? item.strength}</dd></div>
+        {item.raw_reference && <div><dt>{pt ? 'Referência' : 'Reference'}</dt><dd>{item.raw_reference}</dd></div>}
+        {item.integrity_sha256 && <div><dt>{pt ? 'SHA-256 registrado' : 'SHA-256'}</dt><dd><code>{item.integrity_sha256}</code></dd></div>}
       </dl>
-      {item.query && <div><h4>Consulta executada</h4><pre>{item.query}</pre></div>}
-      <h4>Fatos coletados</h4>
+      {item.query && <div><h4>{pt ? 'Consulta executada' : 'Query'}</h4><pre>{item.query}</pre></div>}
+      <h4>{pt ? 'Fatos coletados' : 'Collected facts'}</h4>
       <pre>{JSON.stringify(item.facts, null, 2)}</pre>
     </details>
   );
 }
 
-function EvidenceRefs({ ids, evidence, label }: {
-  ids: string[]; evidence: Map<string, Evidence>; label: string;
+function EvidenceRefs({ ids, evidence, label, locale = 'en' }: {
+  ids: string[]; evidence: Map<string, Evidence>; label: string; locale?: Locale;
 }) {
+  const pt = locale === 'pt-BR';
   if (!ids.length) return null;
   return (
     <div className="hypothesisEvidence">
@@ -61,19 +73,24 @@ function EvidenceRefs({ ids, evidence, label }: {
         const item = evidence.get(id);
         return item ? (
           <article className="linkedEvidence" key={id}>
-            <div className="evidenceMeta"><span>{item.source} · {item.category}</span><a href={`#evidence-${encodeURIComponent(id)}`}>Ver evidência</a></div>
+            <div className="evidenceMeta"><span>{item.source} · {item.category}</span><a href={`#evidence-${encodeURIComponent(id)}`}>{pt ? 'Ver evidência' : 'View evidence'}</a></div>
             <p>{item.summary}</p>
-            <EvidenceDetail item={item} />
+            <EvidenceDetail item={item} locale={locale} />
           </article>
-        ) : <p className="muted" key={id}>Evidência {id} não disponível neste resultado.</p>;
+        ) : <p className="muted" key={id}>{pt ? `Evidência ${id} não disponível neste resultado.` : `Evidence ${id} unavailable in this result.`}</p>;
       })}
     </div>
   );
 }
 
-export default function InvestigationView({ data, mode = 'demo', jobId }: {
-  data: Investigation; mode?: 'demo' | 'persisted'; jobId?: string;
+export default function InvestigationView({ data, mode = 'demo', jobId, locale = 'en' }: {
+  data: Investigation; mode?: 'demo' | 'persisted'; jobId?: string; locale?: Locale;
 }) {
+  const dict = getDictionary(locale);
+  const t = dict.investigation;
+  const statusLabel = locale === 'pt-BR' ? statusLabelPt : statusLabelEn;
+  const decisionLabel = locale === 'pt-BR' ? decisionLabelPt : decisionLabelEn;
+  const strengthLabel = locale === 'pt-BR' ? strengthLabelPt : strengthLabelEn;
   const evidence = new Map(data.evidence.map((item) => [item.id, item]));
   const entities = new Map(data.entities.map((item) => [item.id, item]));
   const rootHypothesis = data.hypotheses.find((item) => item.id === data.root_cause.hypothesis_id);
@@ -92,53 +109,54 @@ export default function InvestigationView({ data, mode = 'demo', jobId }: {
   });
 
   return (
-    <main className="diagnosis" lang="pt-BR">
-      <a className="diagnosisSkip" href="#diagnosis-content">Ir para o diagnóstico</a>
+    <main className="diagnosis" lang={locale}>
+      <a className="diagnosisSkip" href="#diagnosis-content">{t.skipToDiagnosis}</a>
       <header className="topbar">
         <a className="brand" href="/"><span className="brandMark"><img src="/tracecroft-mark.svg" alt="" width="30" height="30" /></span><span>Tracecroft <span className="brandNameAI">AI</span></span></a>
-        <nav className="topActions" aria-label="Aplicação">
-          <a className="demoLink" href="/showcase">Produto</a>
-          <a className="demoLink" href="/incidents">Incidentes</a>
-          <a className="demoLink" href="/">Kubernetes</a>
-          <a className="demoLink" href="/trace">Traces</a>
-          <a className="demoLink" href="/stateful/postgresql">PostgreSQL</a>
-          <a className="demoLink" href="/stateful/kafka">Kafka</a>
-          <a className="demoLink" href="/stateful/redis">Redis</a>
-          <a className="demoLink" href="/awareness">Grafo</a>
-          <a className="demoLink" href="/ops">Operação</a>
+        <nav className="topActions" aria-label="Tracecroft AI">
+          <a className="demoLink" href="/">{dict.nav.overview}</a>
+          <a className="demoLink" href="/incidents">{dict.nav.incidents}</a>
+          <a className="demoLink" href="/alerts">{dict.nav.alerts}</a>
+          <a className="demoLink" href="/clusters">{dict.nav.clusters}</a>
+          <a className="demoLink" href="/remediation">{dict.nav.remediation}</a>
+          <a className="demoLink" href="/awareness">{dict.nav.graph}</a>
+          <a className="demoLink" href="/ops">{dict.nav.ops}</a>
+          <a className="demoLink" href="/demo">{dict.nav.demos}</a>
+          <LocaleSwitcher locale={locale} />
         </nav>
       </header>
-      <div className="diagnosisBreadcrumb">Investigações <span>/</span> {mode === 'demo' ? 'Demonstração' : 'Incidente salvo'} <span>/</span> <code>{data.incident_id}</code></div>
+      <div className="diagnosisBreadcrumb">{t.breadcrumbRoot} <span>/</span> {mode === 'demo' ? t.demoLabel : t.savedLabel} <span>/</span> <code>{data.incident_id}</code></div>
       <section className="diagnosisHero">
-        <div className="diagnosisKicker"><span className={`diagnosisSeverity ${data.incident.severity}`}>{data.incident.severity}</span><span>{mode === 'demo' ? 'Dados de demonstração' : 'Investigação persistida'}</span><span>Somente leitura</span></div>
+        <div className="diagnosisKicker"><span className={`diagnosisSeverity ${data.incident.severity}`}>{data.incident.severity}</span><span>{mode === 'demo' ? t.demoData : t.persistedData}</span><span>{t.readOnly}</span></div>
         <h1>{data.incident.title}</h1>
         <p className="muted">{[data.incident.cluster, data.incident.namespace, data.incident.pod ?? data.incident.service].filter(Boolean).join(' / ')}</p>
       </section>
       {jobId && <OrchestrationProgress jobId={jobId} />}
       <div className="diagnosisLayout">
         <aside className="diagnosisSidebar">
-          <nav aria-label="Seções do diagnóstico">
-            <span className="sectionLabel">Nesta investigação</span>
-            <a href="#alert-info">Informações do alerta</a>
-            <a href="#entities">Entidades e relações</a>
-            <a href="#hypotheses">Hipóteses</a>
-            {data.agentic && <a href="#agentic-execution">Execução agentic</a>}
-            <a href="#runtime">Telemetria e traces</a>
-            <a href="#evidence">Evidências</a>
-            <a href="#timeline">Linha do tempo</a>
-            <a href="#final-rca">RCA final</a>
-            <a href="#remediation">Remediação</a>
+          <nav aria-label="Diagnosis sections">
+            <span className="sectionLabel">{t.inThisInvestigation}</span>
+            <a href="#alert-info">{t.secAlert}</a>
+            <a href="#entities">{t.secEntities}</a>
+            <a href="#hypotheses">{t.secHypotheses}</a>
+            {data.agentic && <a href="#agentic-execution">{t.secAgentic}</a>}
+            <a href="#runtime">{t.secRuntime}</a>
+            <a href="#evidence">{t.secEvidence}</a>
+            <a href="#timeline">{t.secTimeline}</a>
+            <a href="#final-rca">{t.secFinalRca}</a>
+            <a href="#remediation">{t.secRemediation}</a>
+            {mode === 'persisted' && <a href="#governance">{t.secGovernance}</a>}
           </nav>
-          <div className="diagnosisSidebarNote"><strong>Evidence-first</strong><p>O diagnóstico mantém os estados e vínculos retornados pelo motor.</p></div>
-          {mode === 'demo' && <a className="diagnosisSavedLink" href={`/incidents/${encodeURIComponent(data.incident_id)}`}>Abrir investigação salva ↗</a>}
+          <div className="diagnosisSidebarNote"><strong>Evidence-first</strong><p>{t.evidenceFirstNote}</p></div>
+          {mode === 'demo' && <a className="diagnosisSavedLink" href={`/incidents/${encodeURIComponent(data.incident_id)}`}>{t.openSaved}</a>}
         </aside>
         <div id="diagnosis-content" className="diagnosisContent">
-          <section className={`panel diagnosisConclusion ${hasConfirmedRoot ? 'confirmed' : 'inconclusive'}`} aria-label="Resumo do diagnóstico">
-            <div className="diagnosisConclusionTop"><span className="sectionLabel">Diagnóstico</span><span className="diagnosisPill">{hasConfirmedRoot ? 'Causa confirmada pelo motor' : data.status === 'investigating' ? 'Investigação em andamento' : 'Diagnóstico inconclusivo'}</span></div>
+          <section className={`panel diagnosisConclusion ${hasConfirmedRoot ? 'confirmed' : 'inconclusive'}`} aria-label={t.diagnosisLabel}>
+            <div className="diagnosisConclusionTop"><span className="sectionLabel">{t.diagnosisLabel}</span><span className="diagnosisPill">{hasConfirmedRoot ? t.confirmedPill : data.status === 'investigating' ? t.investigatingPill : t.inconclusivePill}</span></div>
             <h2>{data.root_cause.title}</h2><p>{data.root_cause.summary}</p>
             {hasConfirmedRoot && (data.root_causes?.length ?? 0) > 1 && (
-              <div aria-label="Causas independentes confirmadas" className="hypothesisEvidence">
-                <h3>{data.root_causes?.length} causas independentes verificadas</h3>
+              <div aria-label="Independent verified root causes" className="hypothesisEvidence">
+                <h3>{data.root_causes?.length} independent verified causes</h3>
                 {data.root_causes?.slice(1).map((cause) => {
                   const hypothesis = data.hypotheses.find((h) => h.id === cause.hypothesis_id);
                   const decision = data.agentic?.decisions.find((d) => d.hypothesis_id === cause.hypothesis_id);
@@ -150,14 +168,53 @@ export default function InvestigationView({ data, mode = 'demo', jobId }: {
                   }
                   return <article className="linkedEvidence" key={cause.hypothesis_id}>
                     <h4>{cause.title}</h4><p>{cause.summary}</p>
-                    <a href={`#evidence-${encodeURIComponent(hypothesis.supporting_evidence[0])}`}>Ver evidências da causa →</a>
+                    <a href={`#evidence-${encodeURIComponent(hypothesis.supporting_evidence[0])}`}>View evidence →</a>
                   </article>;
                 })}
               </div>
             )}
-            <div className="signalRow"><span>Força: <b>{strengthLabel[data.root_cause.evidence_strength] ?? data.root_cause.evidence_strength}</b></span><span>{data.root_cause.supporting_signals} sinais de suporte</span><span>{data.root_cause.contradicting_signals} sinais contrários</span></div>
-            <a className="diagnosisTextLink" href="#final-rca">Consultar conclusão e evidências →</a>
+            <div className="signalRow"><span>{t.strengthLabel}: <b>{strengthLabel[data.root_cause.evidence_strength] ?? data.root_cause.evidence_strength}</b></span><span>{data.root_cause.supporting_signals} {t.supportingSignals}</span><span>{data.root_cause.contradicting_signals} {t.contradictingSignals}</span></div>
+            <a className="diagnosisTextLink" href="#final-rca">{t.viewConclusionLink}</a>
           </section>
+          {data.telemetry_coverage && (
+            <section className={`panel tcCoverageBanner ${data.telemetry_coverage.mode}`} aria-label="Telemetry coverage">
+              <div className="tcListTop">
+                <strong>
+                  {data.telemetry_coverage.mode === 'degraded'
+                    ? t.telemetryDegradedTitle
+                    : t.telemetryCompleteTitle}
+                </strong>
+                <span className={`tcBadge ${data.telemetry_coverage.mode === 'degraded' ? 'warn' : 'connected'}`}>
+                  {data.telemetry_coverage.mode}
+                </span>
+              </div>
+              <div className="tcCoverageMeta">
+                <div>
+                  <span className="sectionLabel">{t.availableSources}</span>
+                  <p>{data.telemetry_coverage.available_sources.join(', ') || 'none'}</p>
+                </div>
+                {data.telemetry_coverage.missing_sources.length > 0 && (
+                  <div>
+                    <span className="sectionLabel">{t.missingSources}</span>
+                    <p>{data.telemetry_coverage.missing_sources.join(', ')}</p>
+                  </div>
+                )}
+              </div>
+              {data.telemetry_coverage.unassessed_hypotheses.length > 0 && (
+                <div>
+                  <span className="sectionLabel">{t.unassessedHypotheses}</span>
+                  <p className="muted">{data.telemetry_coverage.unassessed_hypotheses.join(', ')}</p>
+                </div>
+              )}
+              {data.telemetry_coverage.onboarding_hints.length > 0 && (
+                <ul className="tcHintList">
+                  {data.telemetry_coverage.onboarding_hints.map((hint, idx) => (
+                    <li key={idx}>{hint}</li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
           <section id="alert-info" className="panel diagnosisSection">
             <div className="sectionLabel">01 · Contexto</div><h2>Informações do alerta</h2>
             <dl className="diagnosisAlertGrid">
@@ -209,8 +266,8 @@ export default function InvestigationView({ data, mode = 'demo', jobId }: {
                   <div className="diagnosisHypothesisBody">{!decision && <p>{h.rationale || 'Sem justificativa registrada.'}</p>}
                     <div className="diagnosisNote">{h.origin === 'llm' ? 'Proposta do LLM. Requer validação independente.' : `Avaliada pelo ${data.agentic ? 'avaliador determinístico' : 'playbook'} · score ${h.score.toFixed(1)} (não é probabilidade)`}</div>
                     {decision && <div className="agenticDecision"><h4>{decisionLabel[decision.decision] ?? decision.decision}</h4><p>Especialista: {decision.specialist}</p>{!!decision.reasons.length && <ul>{decision.reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul>}</div>}
-                    <EvidenceRefs ids={h.supporting_evidence} evidence={evidence} label="Evidências de suporte" />
-                    <EvidenceRefs ids={h.contradicting_evidence} evidence={evidence} label="Evidências contrárias" />
+                    <EvidenceRefs ids={h.supporting_evidence} evidence={evidence} label={locale === 'pt-BR' ? 'Evidências de suporte' : 'Supporting evidence'} locale={locale} />
+                    <EvidenceRefs ids={h.contradicting_evidence} evidence={evidence} label={locale === 'pt-BR' ? 'Evidências contrárias' : 'Contradicting evidence'} locale={locale} />
                     {!!h.required_checks.length && <div><h4>Verificações necessárias</h4><ul>{h.required_checks.map((check, i) => <li key={`${h.id}-${i}`}>{check}</li>)}</ul></div>}
                     {!h.supporting_evidence.length && !h.contradicting_evidence.length && <p className="muted">Sem evidências vinculadas a esta hipótese.</p>}
                   </div>
@@ -342,7 +399,7 @@ export default function InvestigationView({ data, mode = 'demo', jobId }: {
             <div className="evidenceGrid">{data.evidence.map((item) => (
               <article id={`evidence-${encodeURIComponent(item.id)}`} className="evidenceCard" key={item.id}>
                 <div className="evidenceMeta"><span>{item.source}</span><span>{strengthLabel[item.strength] ?? item.strength}</span></div>
-                <h3>{item.category}</h3><p>{item.summary}</p><EvidenceDetail item={item} />
+                <h3>{item.category}</h3><p>{item.summary}</p><EvidenceDetail item={item} locale={locale} />
               </article>
             ))}</div>
             {!data.evidence.length && <p className="muted">Nenhuma evidência coletada.</p>}
@@ -358,7 +415,7 @@ export default function InvestigationView({ data, mode = 'demo', jobId }: {
           <section id="final-rca" className={`panel diagnosisSection diagnosisFinal ${hasConfirmedRoot ? 'confirmed' : 'inconclusive'}`}>
             <div className="sectionLabel">07 · Conclusão</div><h2>{hasConfirmedRoot ? 'RCA final' : 'RCA inconclusivo'}</h2>
             <h3>{data.root_cause.title}</h3><p>{data.root_cause.summary}</p>
-            {hasConfirmedRoot && rootHypothesis ? <EvidenceRefs ids={rootHypothesis.supporting_evidence} evidence={evidence} label="Evidências que sustentam a conclusão" /> : <p className="diagnosisNote">Nenhuma causa raiz confirmada pelo motor neste resultado. Hipóteses e lacunas permanecem disponíveis para revisão.</p>}
+            {hasConfirmedRoot && rootHypothesis ? <EvidenceRefs ids={rootHypothesis.supporting_evidence} evidence={evidence} label={locale === 'pt-BR' ? 'Evidências que sustentam a conclusão' : 'Evidence supporting conclusion'} locale={locale} /> : <p className="diagnosisNote">{locale === 'pt-BR' ? 'Nenhuma causa raiz confirmada pelo motor neste resultado. Hipóteses e lacunas permanecem disponíveis para revisão.' : 'No root cause confirmed by the deterministic engine in this result. Hypotheses and gaps remain available for review.'}</p>}
           </section>
           <section id="remediation" className="panel diagnosisSection">
             <div className="sectionLabel">08 · Próximas ações</div><h2>Remediação recomendada</h2>
@@ -374,7 +431,14 @@ export default function InvestigationView({ data, mode = 'demo', jobId }: {
               <article className="memoryCard" key={item.incident_id}><div className="memoryScore">{Math.round(item.similarity * 100)}% de similaridade</div><a href={`/incidents/${encodeURIComponent(item.incident_id)}`}><strong>{item.title}</strong></a><p>{item.root_cause}</p><small>{item.cluster} · {dateLabel(item.occurred_at)}</small></article>
             ))}</div><p className="diagnosisNote">Incidentes históricos oferecem contexto. A conclusão exige evidências do incidente atual.</p>
           </section>}
-          <footer>Incidente {data.incident_id} · {data.query_budget.total_calls ?? 0} consultas · {data.query_budget.denied?.length ?? 0} consultas negadas pelo budget · RCA determinístico</footer>
+          {mode === 'persisted' && (
+            <InvestigationAuditExportFeedback incidentId={data.incident_id} locale={locale} />
+          )}
+          <footer>
+            {locale === 'pt-BR'
+              ? `Incidente ${data.incident_id} · ${data.query_budget.total_calls ?? 0} consultas · ${data.query_budget.denied?.length ?? 0} consultas negadas pelo budget · RCA determinístico`
+              : `Incident ${data.incident_id} · ${data.query_budget.total_calls ?? 0} queries · ${data.query_budget.denied?.length ?? 0} budget-denied · Deterministic RCA`}
+          </footer>
         </div>
       </div>
     </main>

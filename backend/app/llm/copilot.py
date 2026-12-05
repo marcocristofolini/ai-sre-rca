@@ -14,15 +14,37 @@ MAX_EVIDENCE = 30
 MAX_TEXT = 1200
 
 
-def deterministic_answer(question: str, result: InvestigationResult) -> CopilotAnswer:
+def _is_pt(locale: str | None, question: str) -> bool:
+    if locale:
+        return locale.lower().startswith("pt")
+    q = question.casefold()
+    return any(cue in q for cue in ("causa raiz", "causa-raiz", "linha do tempo", "próxim", "recomend", "descart", "evidênci", "hipótes"))
+
+
+def deterministic_answer(
+    question: str,
+    result: InvestigationResult,
+    *,
+    locale: str | None = None,
+) -> CopilotAnswer:
+    pt = _is_pt(locale, question)
     verified = [item for item in result.evidence if verify_evidence_hash(item)]
     q = question.casefold()
     if any(term in q for term in ("timeline", "when", "sequence", "linha do tempo")):
         events = result.timeline[:8]
         if not events:
-            return CopilotAnswer(answer="A investigação não contém eventos de linha do tempo.", insufficient_evidence=True, mode="deterministic")
+            return CopilotAnswer(
+                answer=(
+                    "A investigação não contém eventos de linha do tempo."
+                    if pt
+                    else "This investigation contains no timeline events."
+                ),
+                insufficient_evidence=True,
+                mode="deterministic",
+            )
+        prefix = "Linha do tempo: " if pt else "Timeline: "
         return CopilotAnswer(
-            answer="Linha do tempo: " + "; ".join(f"{e.timestamp.isoformat()} — {e.message[:MAX_TEXT]}" for e in events),
+            answer=prefix + "; ".join(f"{e.timestamp.isoformat()} — {e.message[:MAX_TEXT]}" for e in events),
             insufficient_evidence=False,
             evidence_ids=[],
             mode="deterministic",
@@ -30,17 +52,56 @@ def deterministic_answer(question: str, result: InvestigationResult) -> CopilotA
     if any(term in q for term in ("next", "recommend", "recommendation", "próxim", "recomend")):
         actions = result.remediation[:5]
         if not actions:
-            return CopilotAnswer(answer="Não há próximos passos registrados nesta investigação.", insufficient_evidence=True, mode="deterministic")
-        return CopilotAnswer(answer="Próximos passos registrados (exigem aprovação humana): " + "; ".join(f"{a.priority}: {a.action[:MAX_TEXT]}" for a in actions), insufficient_evidence=False, mode="deterministic")
+            return CopilotAnswer(
+                answer=(
+                    "Não há próximos passos registrados nesta investigação."
+                    if pt
+                    else "No recommended next steps are recorded for this investigation."
+                ),
+                insufficient_evidence=True,
+                mode="deterministic",
+            )
+        prefix = (
+            "Próximos passos registrados (exigem aprovação humana): "
+            if pt
+            else "Recorded next steps (human approval required): "
+        )
+        return CopilotAnswer(
+            answer=prefix + "; ".join(f"{a.priority}: {a.action[:MAX_TEXT]}" for a in actions),
+            insufficient_evidence=False,
+            mode="deterministic",
+        )
     if not verified:
-        return CopilotAnswer(answer="Não há evidências registradas suficientes para responder.", insufficient_evidence=True, mode="deterministic")
+        return CopilotAnswer(
+            answer=(
+                "Não há evidências registradas suficientes para responder."
+                if pt
+                else "There is not enough verified evidence recorded to answer."
+            ),
+            insufficient_evidence=True,
+            mode="deterministic",
+        )
     evidence = verified[:MAX_EVIDENCE]
     if any(term in q for term in ("reject", "ruled", "descart", "rejected")):
         rejected = [h for h in result.hypotheses if h.status == "ruled_out"]
         if not rejected:
-            return CopilotAnswer(answer="Não há hipóteses descartadas registradas.", insufficient_evidence=True, mode="deterministic")
+            return CopilotAnswer(
+                answer=(
+                    "Não há hipóteses descartadas registradas."
+                    if pt
+                    else "No ruled-out hypotheses are recorded."
+                ),
+                insufficient_evidence=True,
+                mode="deterministic",
+            )
         ids = list(dict.fromkeys(eid for h in rejected for eid in h.contradicting_evidence if eid in {e.id for e in evidence}))
-        return CopilotAnswer(answer="Hipóteses descartadas: " + "; ".join(h.statement[:MAX_TEXT] for h in rejected[:5]), insufficient_evidence=not bool(ids), evidence_ids=ids, mode="deterministic")
+        prefix = "Hipóteses descartadas: " if pt else "Ruled-out hypotheses: "
+        return CopilotAnswer(
+            answer=prefix + "; ".join(h.statement[:MAX_TEXT] for h in rejected[:5]),
+            insufficient_evidence=not bool(ids),
+            evidence_ids=ids,
+            mode="deterministic",
+        )
     roots = result.root_causes or ([result.root_cause] if result.status == "resolved" else [])
     confirmed = []
     allowed = {e.id for e in evidence}
@@ -59,15 +120,32 @@ def deterministic_answer(question: str, result: InvestigationResult) -> CopilotA
         inconclusive_ids = list(dict.fromkeys(
             eid for eid in (previous.supporting_evidence if previous else []) if eid in allowed
         ))
-        return CopilotAnswer(answer="As evidências disponíveis não confirmam uma causa raiz para esta investigação.",
-                             insufficient_evidence=True, evidence_ids=inconclusive_ids, mode="deterministic")
+        return CopilotAnswer(
+            answer=(
+                "As evidências disponíveis não confirmam uma causa raiz para esta investigação."
+                if pt
+                else "Available evidence does not confirm a root cause for this investigation."
+            ),
+            insufficient_evidence=True,
+            evidence_ids=inconclusive_ids,
+            mode="deterministic",
+        )
     ids = list(dict.fromkeys(eid for _, support in confirmed for eid in support))
     descriptions = [
-        f"{'Principal' if i == 0 else 'Independente ' + str(i+1)}: {root.title}. {root.summary[:MAX_TEXT // 3]}"
+        f"{('Principal' if pt else 'Primary') if i == 0 else (('Independente ' if pt else 'Independent ') + str(i+1))}: {root.title}. {root.summary[:MAX_TEXT // 3]}"
         for i, (root, _) in enumerate(confirmed)
     ]
-    return CopilotAnswer(answer="Causas verificadas pelo motor determinístico: " + " ".join(descriptions),
-                         insufficient_evidence=False, evidence_ids=ids, mode="deterministic")
+    prefix = (
+        "Causas verificadas pelo motor determinístico: "
+        if pt
+        else "Deterministic engine verified causes: "
+    )
+    return CopilotAnswer(
+        answer=prefix + " ".join(descriptions),
+        insufficient_evidence=False,
+        evidence_ids=ids,
+        mode="deterministic",
+    )
 
 
 async def answer_question(
@@ -76,12 +154,13 @@ async def answer_question(
     settings: Settings,
     *,
     repo=None,
+    locale: str | None = None,
 ) -> CopilotAnswer:
     from app.llm.redactor import RedactionStats
     from app.llm.tenant_resolver import resolve_tenant_llm
     from app.schemas import UsageEvent
 
-    fallback = deterministic_answer(question, result)
+    fallback = deterministic_answer(question, result, locale=locale)
     # The deterministic engine owns root-cause verdicts; the model cannot phrase one.
     if any(term in question.casefold() for term in ("root cause", "causa raiz", "causa-raiz", "next", "recommend", "próxim", "recomend")):
         return fallback

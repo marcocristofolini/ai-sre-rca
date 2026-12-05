@@ -1,10 +1,12 @@
 import InvestigationView from '../../components/InvestigationView';
 import { fetchTraceDemo } from '../../lib/api';
+import { getServerLocale } from '../../lib/i18n-server';
 
 export default async function TraceDemoPage() {
+  const locale = await getServerLocale();
   try {
     const data = await fetchTraceDemo();
-    return <InvestigationView data={data} />;
+    return <InvestigationView data={data} locale={locale} />;
   } catch (error) {
     return (
       <main>

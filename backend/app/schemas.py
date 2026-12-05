@@ -295,6 +295,7 @@ class InvestigationResult(BaseModel):
 
 class CopilotQuestion(BaseModel):
     question: str = Field(min_length=1, max_length=500)
+    locale: Literal["en", "pt-BR"] | None = None
 
 
 class CopilotAnswer(BaseModel):
