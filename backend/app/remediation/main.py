@@ -7,6 +7,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.auth import AuthManager
 from app.config import get_settings
 from app.db.repository import MemoryRepository, SQLRepository
+from app.remediation.agent_gateway import (
+    HybridScaleExecutor,
+    RemediatorAgentHub,
+    router as remediator_agent_router,
+)
 from app.remediation.api import router as remediation_router
 from app.remediation.executor import KubernetesScaleExecutor
 from app.remediation.service import GuardedRemediationService
@@ -16,7 +21,9 @@ logging.basicConfig(level=settings.log_level)
 
 repo = SQLRepository(settings.database_url) if settings.database_url else MemoryRepository()
 auth_manager = AuthManager(settings)
-executor = KubernetesScaleExecutor(settings)
+remediator_hub = RemediatorAgentHub()
+local_executor = KubernetesScaleExecutor(settings)
+executor = HybridScaleExecutor(local_executor, remediator_hub, settings)
 remediation_service = GuardedRemediationService(repo, executor, settings)
 
 
@@ -78,6 +85,7 @@ app.add_middleware(
 app.state.settings = settings
 app.state.repo = repo
 app.state.auth = auth_manager
+app.state.remediator_hub = remediator_hub
 app.state.remediation_service = remediation_service
 
 
@@ -96,3 +104,4 @@ async def healthz():
 
 
 app.include_router(remediation_router)
+app.include_router(remediator_agent_router)

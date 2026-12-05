@@ -1,0 +1,31 @@
+{{- if eq (len .Values.targetNamespaces) 0 }}
+{{- fail "targetNamespaces must contain at least one explicitly allow-listed namespace" }}
+{{- end }}
+{{- range $ns := .Values.targetNamespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $.Release.Name }}-scale-only
+  namespace: {{ $ns }}
+  labels:
+    app.kubernetes.io/name: tracecroft-remediator-agent
+rules:
+  - apiGroups: ["apps"]
+    resources: ["deployments/scale"]
+    verbs: ["get", "patch"]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $.Release.Name }}-scale-only
+  namespace: {{ $ns }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: {{ $.Release.Name }}-scale-only
+subjects:
+  - kind: ServiceAccount
+    name: {{ $.Values.serviceAccount.name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}

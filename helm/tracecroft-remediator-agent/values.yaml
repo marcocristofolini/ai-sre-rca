@@ -1,0 +1,36 @@
+image:
+  repository: ghcr.io/marcocristofolini/ai-sre-rca-backend
+  tag: "0.8.0-rc.3"
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+replicas: 1
+
+clusterName: ""
+controlPlaneUrl: ""
+# Recommended for production: pre-existing Secret containing TRACECROFT_REMEDIATOR_TOKEN
+# (and optionally REMEDIATION_SIGNING_SECRET).
+existingSecret: ""
+agentToken: ""
+
+serviceAccount:
+  create: true
+  # Must remain distinct from the read-only tracecroft-agent ServiceAccount.
+  name: tracecroft-remediator-agent
+
+# Empty by default: fails closed until target namespaces are explicitly allow-listed.
+targetNamespaces: []
+
+policy:
+  minReplicas: 1
+  maxReplicas: 20
+  maxReplicaDelta: 3
+  requireDistinctApprover: true
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    cpu: 500m
+    memory: 512Mi

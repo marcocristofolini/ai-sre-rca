@@ -161,6 +161,7 @@ class Settings(BaseSettings):
     remediation_max_replicas: int = 20
     remediation_max_replica_delta: int = 3
     remediation_cluster_config_json: str = "{}"
+    remediation_signing_secret: str | None = None
 
     # Optional JSON map keyed by logical cluster name. Each entry can override
     # kubernetes_api_url/token_file/ca_file and Prometheus/Loki/Tempo/Argo CD URLs.
