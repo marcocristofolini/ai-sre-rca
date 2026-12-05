@@ -1,8 +1,17 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none" role="img" aria-label="Tracecroft AI logo">
-<defs><linearGradient id="trace" x1="8" y1="14" x2="86" y2="88" gradientUnits="userSpaceOnUse"><stop stop-color="#33E8D5"/><stop offset=".52" stop-color="#53B5FF"/><stop offset="1" stop-color="#A48FFF"/></linearGradient></defs>
-<g stroke="url(#trace)" stroke-width="6.5" stroke-linecap="round" stroke-linejoin="round">
-<path d="M12 17h23c8 0 12 5 12 13v17M12 35h17c8 0 11 4 18 12m37-30H61c-8 0-12 5-12 13v17m35-12H67c-8 0-11 4-18 12"/>
-<path d="M48 47v22"/><circle cx="48" cy="77" r="10"/>
-</g>
-<g fill="url(#trace)"><circle cx="12" cy="17" r="6"/><circle cx="12" cy="35" r="6"/><circle cx="84" cy="17" r="6"/><circle cx="84" cy="35" r="6"/></g>
+  <defs>
+    <linearGradient id="tc-grad" x1="12" y1="12" x2="84" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2EE6D6"/>
+      <stop offset="52%" stop-color="#4BA3FF"/>
+      <stop offset="100%" stop-color="#8470FF"/>
+    </linearGradient>
+    <linearGradient id="tc-core" x1="48" y1="54" x2="48" y2="86" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6CF7EA"/>
+      <stop offset="100%" stop-color="#8470FF"/>
+    </linearGradient>
+  </defs>
+  <path d="M14 20h68l-8 12H54v24l-6 6-6-6V32H22L14 20Z" fill="url(#tc-grad)"/>
+  <path d="M22 40h12l8 12-6 6-14-18Z" fill="url(#tc-grad)" opacity="0.78"/>
+  <path d="M74 40H62l-8 12 6 6 14-18Z" fill="url(#tc-grad)" opacity="0.78"/>
+  <path d="M48 62l11 11-11 11-11-11 11-11Z" fill="url(#tc-core)"/>
 </svg>
