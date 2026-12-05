@@ -5,6 +5,7 @@ export default function IncidentNavigation() {
       <a className="demoLink" href="/showcase">Produto</a>
       <a className="demoLink" href="/incidents">Incidentes</a>
       <a className="demoLink" href="/incidents/new">Iniciar investigação</a>
+      <a className="demoLink" href="/remediation">Remediação</a>
       <a className="demoLink" href="/awareness">Grafo</a>
       <a className="demoLink" href="/ops">Operação</a>
       <a className="demoLink" href="/">Demonstrações</a>
