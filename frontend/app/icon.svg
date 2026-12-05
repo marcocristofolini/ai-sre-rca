@@ -1,1 +1,23 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96"><rect width="96" height="96" rx="23" fill="#0B101B"/><defs><linearGradient id="a" x1="4" y1="6" x2="93" y2="95" gradientUnits="userSpaceOnUse"><stop stop-color="#38E5D4"/><stop offset=".55" stop-color="#5BB1FF"/><stop offset="1" stop-color="#A28BFF"/></linearGradient></defs><g fill="none" stroke="url(#a)" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"><path d="M17 21h19q11 0 11 11v35M79 21H60Q49 21 49 32v35M17 40h14q9 0 16 13M79 40H65q-9 0-16 13"/><circle cx="48" cy="75" r="8"/></g><g fill="url(#a)"><circle cx="17" cy="21" r="5"/><circle cx="17" cy="40" r="5"/><circle cx="79" cy="21" r="5"/><circle cx="79" cy="40" r="5"/></g></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 96 96" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="96" y2="96" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0D1426"/>
+      <stop offset="100%" stop-color="#070B14"/>
+    </linearGradient>
+    <linearGradient id="tc-grad" x1="16" y1="16" x2="80" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2EE6D6"/>
+      <stop offset="52%" stop-color="#4BA3FF"/>
+      <stop offset="100%" stop-color="#8470FF"/>
+    </linearGradient>
+    <linearGradient id="tc-core" x1="48" y1="56" x2="48" y2="82" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#6CF7EA"/>
+      <stop offset="100%" stop-color="#8470FF"/>
+    </linearGradient>
+  </defs>
+  <rect width="96" height="96" rx="22" fill="url(#bg)"/>
+  <rect x="1.5" y="1.5" width="93" height="93" rx="20.5" stroke="#2EE6D6" stroke-opacity="0.22" stroke-width="1.5"/>
+  <path d="M18 23h60l-7 11H53.5v21.5L48 61l-5.5-5.5V34H25L18 23Z" fill="url(#tc-grad)"/>
+  <path d="M25 41h11l7 10.5-5.5 5.5L25 41Z" fill="url(#tc-grad)" opacity="0.78"/>
+  <path d="M71 41H60l-7 10.5 5.5 5.5L71 41Z" fill="url(#tc-grad)" opacity="0.78"/>
+  <path d="M48 61.5l10 10-10 10-10-10 10-10Z" fill="url(#tc-core)"/>
+</svg>

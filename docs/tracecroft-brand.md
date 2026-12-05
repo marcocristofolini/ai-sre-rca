@@ -3,14 +3,15 @@
 Tracecroft AI is the public product identity for the open-source AI SRE RCA engineering project. The GitHub repository retains `ai-sre-rca` for clone URLs, package compatibility, commit history and existing documentation.
 
 ## Wordmark and symbol
-The circuit-inspired T joins several branching infrastructure traces into one evidenced finding. It is not a detective face, fedora or copy of another vendor's mark.
+The geometric converging-prism **T** emblem distills distributed telemetry streams into a single luminous diamond nexus — representing verified root-cause evidence under explicit operational controls.
 
+- `docs/images/tracecroft-logo.svg` — horizontal README/docs lockup banner
 - `frontend/public/tracecroft-mark.svg` — primary scalable logo symbol
 - `frontend/app/icon.svg` — Next.js favicon
 - `website/assets/tracecroft-mark.svg` — self-hosted static website identity
 - `website/favicon.svg` — website favicon
 
-The SVGs are authored as editable vector graphics. A generated exploratory raster concept was used for art direction, not shipped as production source. Brand text uses `Tracecroft AI`; lowercase `tracecroft` is appropriate for a logotype.
+The SVGs are authored as clean, editable vector graphics. Brand text uses `Tracecroft AI`; lowercase `tracecroft` is appropriate for a logotype.
 
 ## Design tokens
 | Token | Hex | Purpose |
