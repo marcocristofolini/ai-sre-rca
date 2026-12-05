@@ -88,9 +88,12 @@ class InvestigationEngine:
         incident_id = f"inc-{uuid4().hex[:12]}"
         budget_token = begin_query_budget(self.settings)
         cluster_token = None
+        tenant_token = None
         result: InvestigationResult | None = None
 
         try:
+            if hasattr(self.tools, "set_tenant"):
+                tenant_token = self.tools.set_tenant(incident.tenant_id)
             if hasattr(self.tools, "set_cluster"):
                 cluster_token = self.tools.set_cluster(incident.cluster)
 
@@ -110,7 +113,14 @@ class InvestigationEngine:
                 settings=self.settings,
             )
             from app.core.multicausal import attach_classic_causes
-            return attach_classic_causes(result)
+            from app.core.telemetry_coverage import assess_telemetry_coverage
+
+            result = attach_classic_causes(result)
+            result.telemetry_coverage = assess_telemetry_coverage(
+                result,
+                settings=self.settings,
+            )
+            return result
         finally:
             snapshot = end_query_budget(budget_token)
             if result is not None and snapshot:
@@ -128,6 +138,8 @@ class InvestigationEngine:
                     ))
             if cluster_token is not None and hasattr(self.tools, "reset_cluster"):
                 self.tools.reset_cluster(cluster_token)
+            if tenant_token is not None and hasattr(self.tools, "reset_tenant"):
+                self.tools.reset_tenant(tenant_token)
 
     async def investigate_kubernetes(
         self,

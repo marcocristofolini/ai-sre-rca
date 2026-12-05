@@ -48,7 +48,7 @@ def materialize_agentic_diagnosis(
             contradicting_signals=0,
         )
     specialists = execution.specialist_results
-    return InvestigationResult(
+    diagnosis = InvestigationResult(
         # The plan's random stable ID makes repeated saves of this result idempotent.
         incident_id=f"inc-{plan.id}", incident=plan.incident,
         status="resolved" if resolved else "inconclusive",
@@ -79,3 +79,7 @@ def materialize_agentic_diagnosis(
             explanation_graph=evaluation.explanation_graph.model_dump(mode="json"),
         ),
     )
+    from app.core.telemetry_coverage import assess_telemetry_coverage
+
+    diagnosis.telemetry_coverage = assess_telemetry_coverage(diagnosis)
+    return diagnosis

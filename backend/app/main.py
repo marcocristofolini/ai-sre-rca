@@ -9,6 +9,8 @@ from fastapi import FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, PlainTextResponse
 
+from app.agent_gateway import AgentHub, HybridToolsRouter
+from app.agent_gateway.router import router as agent_gateway_router
 from app.api.alerts import router as alerts_router
 from app.api.awareness import router as awareness_router
 from app.api.control_plane import router as control_plane_router
@@ -40,7 +42,13 @@ configure_logging(settings.log_level, json_logs=settings.log_json)
 logger = logging.getLogger(__name__)
 
 repo = SQLRepository(settings.database_url) if settings.database_url else MemoryRepository()
-tools = DemoTools() if settings.demo_mode else ReadOnlyHTTPTools(settings)
+agent_hub = AgentHub()
+base_tools = DemoTools() if settings.demo_mode else ReadOnlyHTTPTools(settings)
+tools = HybridToolsRouter(
+    base_tools,
+    agent_hub,
+    default_tenant_id=settings.default_tenant_id,
+)
 hypothesis_generator = OpenAICompatibleHypothesisGenerator(settings) if settings.llm_enabled else NullHypothesisGenerator()
 planning_advisor = (
     OpenAICompatiblePlanningAdvisor(settings)
@@ -158,6 +166,7 @@ app.add_middleware(
 
 app.state.settings = settings
 app.state.tools = tools
+app.state.agent_hub = agent_hub
 app.state.repo = repo
 app.state.auth = auth_manager
 app.state.notifications = notification_manager
@@ -240,6 +249,7 @@ async def prometheus_metrics(
 app.include_router(incidents_router)
 app.include_router(feedback_router)
 app.include_router(control_plane_router)
+app.include_router(agent_gateway_router)
 app.include_router(copilot_investigations_router)
 app.include_router(awareness_router)
 app.include_router(planner_router)
