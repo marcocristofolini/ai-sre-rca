@@ -84,6 +84,79 @@ backend:
     AGENTIC_SPECIALIST_MAX_QUERIES: "12"
     AGENTIC_KUBERNETES_MAX_QUERIES: "30"
     CLUSTER_CONFIG_JSON: "{}"
+    LOG_JSON: "true"
+    METRICS_ENABLED: "true"
+    RATE_LIMIT_ENABLED: "true"
+    QUOTA_ENFORCEMENT_ENABLED: "false"
+    WEBHOOK_ASYNC_ENABLED: "false"
+
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+securityContext:
+  allowPrivilegeEscalation: false
+  readOnlyRootFilesystem: false
+  capabilities:
+    drop:
+      - ALL
+
+migrations:
+  enabled: false
+  existingSecret: ""
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 300
+
+incidentRetention:
+  enabled: false
+  schedule: "37 3 * * *"
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  backoffLimit: 1
+  existingSecret: ""
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts:
+    - host: tracecroft.local
+      paths:
+        - path: /
+          pathType: Prefix
+          service: frontend
+        - path: /api/v1/agent/connect
+          pathType: Prefix
+          service: backend
+        - path: /api/v1/webhooks
+          pathType: Prefix
+          service: backend
+  tls: []
+
+autoscaling:
+  backend:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 10
+    targetCPUUtilizationPercentage: 70
+  frontend:
+    enabled: false
+    minReplicas: 2
+    maxReplicas: 8
+    targetCPUUtilizationPercentage: 75
+
+podDisruptionBudget:
+  enabled: false
+  minAvailable: 1
+
+serviceMonitor:
+  enabled: false
+  interval: 30s
+  scrapeTimeout: 10s
+  path: /metrics
+  labels: {}
 
 awarenessRetention:
   enabled: false
@@ -185,6 +258,12 @@ resources:
   awarenessRetention:
     requests: { cpu: 25m, memory: 64Mi }
     limits: { cpu: 250m, memory: 192Mi }
+  incidentRetention:
+    requests: { cpu: 25m, memory: 64Mi }
+    limits: { cpu: 250m, memory: 192Mi }
+  migrations:
+    requests: { cpu: 50m, memory: 128Mi }
+    limits: { cpu: 500m, memory: 256Mi }
 
 
 networkPolicy:

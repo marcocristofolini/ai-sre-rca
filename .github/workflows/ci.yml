@@ -362,6 +362,10 @@ jobs:
 
           for path in (
               "/",
+              "/demo",
+              "/alerts",
+              "/clusters",
+              "/remediation",
               "/trace",
               "/stateful/postgresql",
               "/stateful/kafka",
@@ -373,7 +377,10 @@ jobs:
               assert b"Tracecroft AI" in html
 
           saved_html = get(f"{FRONTEND}/incidents/{incident_id}")
-          assert "Investigação persistida".encode() in saved_html
+          assert (
+              b"Persisted investigation" in saved_html
+              or "Investigação persistida".encode() in saved_html
+          )
           assert kube["root_cause"]["title"].encode() in saved_html
           get(f"{FRONTEND}/incidents/missing-incident", expected=404)
           get(f"{FRONTEND}/stateful/mysql", expected=404)

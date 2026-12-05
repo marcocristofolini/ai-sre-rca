@@ -65,7 +65,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="AI SRE RCA Remediator",
+    title="Tracecroft AI Remediator",
     version="0.8.0-rc.3",
     description=(
         "Guarded remediation control plane with policy validation, Kubernetes "
@@ -101,6 +101,20 @@ async def healthz():
         "allowed_namespaces": sorted(settings.remediation_allowed_namespace_set),
         "configured_clusters": sorted(settings.remediation_cluster_config),
     }
+
+
+@app.get("/readyz")
+async def readyz():
+    from fastapi.responses import JSONResponse
+
+    repo_ok = await app.state.repo.ping()
+    return JSONResponse(
+        status_code=200 if repo_ok else 503,
+        content={
+            "status": "ready" if repo_ok else "not_ready",
+            "checks": {"database": "ok" if repo_ok else "error"},
+        },
+    )
 
 
 app.include_router(remediation_router)
