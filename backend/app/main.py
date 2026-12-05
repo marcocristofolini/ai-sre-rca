@@ -49,10 +49,16 @@ tools = HybridToolsRouter(
     agent_hub,
     default_tenant_id=settings.default_tenant_id,
 )
-hypothesis_generator = OpenAICompatibleHypothesisGenerator(settings) if settings.llm_enabled else NullHypothesisGenerator()
+hypothesis_generator = OpenAICompatibleHypothesisGenerator(
+    settings,
+    repo_provider=lambda: app.state.repo,
+)
 planning_advisor = (
-    OpenAICompatiblePlanningAdvisor(settings)
-    if settings.llm_enabled and settings.agentic_model_planner_enabled
+    OpenAICompatiblePlanningAdvisor(
+        settings,
+        repo_provider=lambda: app.state.repo,
+    )
+    if settings.agentic_model_planner_enabled
     else NullPlanningAdvisor()
 )
 auth_manager = AuthManager(settings)

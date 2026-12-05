@@ -667,4 +667,31 @@ class DoctorReport(BaseModel):
     generated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
 
+TenantLlmMode = Literal["disabled", "managed", "byok"]
+
+
+class TenantLlmConfigUpdate(BaseModel):
+    mode: TenantLlmMode = "disabled"
+    base_url: str | None = Field(default=None, max_length=512)
+    model: str | None = Field(default=None, max_length=255)
+    api_key: str | None = Field(default=None, max_length=2048)
+    redact_pii: bool = True
+    max_hypotheses: int = Field(default=4, ge=1, le=12)
+
+
+class TenantLlmConfigPublic(BaseModel):
+    tenant_id: str
+    mode: TenantLlmMode = "disabled"
+    base_url: str | None = None
+    model: str | None = None
+    has_api_key: bool = False
+    api_key_fingerprint: str | None = None
+    redact_pii: bool = True
+    max_hypotheses: int = 4
+    zero_llm_enforced: bool = True
+    updated_by: str = "system"
+    updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
+
+
+
 
